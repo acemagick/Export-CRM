@@ -87,7 +87,7 @@ async function scanBill(files, ourGstin, say) {
       else { const img = await loadImage(url); pages.push(await ocrPage(img, img.naturalWidth, img.naturalHeight, p => say(`Reading the photo: ${p}%`))); }
     } finally { if (!f.data) URL.revokeObjectURL(url); }
   }
-  const bill = parseBill(pages, ourGstin); const low = pages.filter(p => p.sure !== undefined && p.sure < 65).length;
+  const bill = parseBill(pages, ourGstin); bill.photo = pages.some(p => p.sure !== undefined); const low = pages.filter(p => p.sure !== undefined && p.sure < 65).length;
   if (low) bill.problems.unshift('The photo is not very clear, so check every value.'); if (more) bill.problems.push(`Only the first ${MAX_BILL_PAGES} pages were read.`);
   return bill;
 }

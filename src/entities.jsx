@@ -141,7 +141,8 @@ function ItemForm({ entity, initial, keepOpen }) {
     setScan({ bill, kept: !all && kept.length > 0 });
   };
   const readBill = async files => {
-    const good = files.filter(canScan); if (!scans || !good.length) return;
+    const good = files.filter(canScan); if (!scans || !files.length) return;
+    if (!good.length) return setScan({ error: 'This kind of file is saved but cannot be read. To fill the values, upload the bill as a PDF or a photo.' });
     setScan({ busy: 'Opening the bill...' });
     try { useBill(await scanBill(good, ourGstin, busy => setScan({ busy }))); }
     catch (e) { console.warn(e); setScan({ error: /password|could not be opened/i.test(e.message || '') ? e.message : 'The bill could not be read. Check your internet and try again, or type the values.' }); }
@@ -166,6 +167,7 @@ function ItemForm({ entity, initial, keepOpen }) {
       {scan?.error && <p role="alert" className="text-sm text-red-600 mt-3">{scan.error}</p>}
       {scan?.bill && <div data-scan-result className="mt-3 text-sm space-y-1">
         <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{!lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
+        {scan.bill.photo && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
         {scan.bill.problems.map((x, i) => <p key={i} className="text-gray-700">• {x}</p>)}
         {scan.kept && <button type="button" onClick={() => useBill(scan.bill, true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium mt-1">Replace my values with the bill's values</button>}
       </div>}
