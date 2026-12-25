@@ -33,14 +33,33 @@ function demoSeed() {
       lead('l2', 'Sample Customer B', 'Sample Traders', '+91 90000 00002', 'b@demo.example', 'Tiles', 'contacted', 5, []),
       lead('l3', 'Sample Customer C', 'Sample Homes', '+91 90000 00003', 'c@demo.example', 'Paint', 'won', 9, [it('Wall paint 20L', '', 10, 'Tin', 3200, 18)])
     ]),
+    products: wrap([
+      { id: 'p1', name: 'Cement 50kg bag', code: 'CEM-50', unit: 'Bag', price: 380, tax: 18 },
+      { id: 'p2', name: 'Steel rod 12mm', code: 'STL-12', unit: 'Pcs', price: 640, tax: 18 },
+      { id: 'p3', name: 'Wall paint 20L', code: 'PNT-20', unit: 'Tin', price: 3200, tax: 18 }
+    ].map(p => ({ hsn: '', description: '', active: true, custom: {}, createdAt: now, ...p }))),
+    custom_fields: [],
     quotations: [], proformas: [], invoices: [], calls: [], email_messages: [],
     email_config: [], whatsapp_config: [], company_profile: []
   };
 }
 
+// Checks that a products change fits in the browser before it is accepted,
+// so the demo never says "saved" when the browser is out of space.
+function demoHasRoom(products) {
+  if (!DEMO_MODE) return true;
+  const test = 'xcrmdb_test';
+  try {
+    const old = (localStorage.getItem('exportcrm_products') || '').length;
+    // Products are kept twice: in the demo database and in the screen cache.
+    const extra = Math.max(0, JSON.stringify(products).length - old) * 2 + 50000;
+    localStorage.setItem(test, 'x'.repeat(extra)); localStorage.removeItem(test); return true;
+  } catch (e) { try { localStorage.removeItem(test); } catch (e2) {} return false; }
+}
+
 function createDemoDb() {
   const read = () => {
-    try { const raw = localStorage.getItem(DEMO_DB_KEY); if (raw) return JSON.parse(raw); } catch (e) { if (createDemoDb.mem) return createDemoDb.mem; }
+    try { const raw = localStorage.getItem(DEMO_DB_KEY); if (raw) { const db = JSON.parse(raw); if (!db.products) db.products = demoSeed().products; return db; } } catch (e) { if (createDemoDb.mem) return createDemoDb.mem; }
     const fresh = demoSeed(); write(fresh); return fresh;
   };
   const write = db => {

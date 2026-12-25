@@ -10,7 +10,7 @@ rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 
 // The files share one scope, so order matters: app.jsx starts the app and goes last.
-const source = ['src/config.js', 'src/localdb.js', 'src/documents.jsx', 'src/app.jsx'].map(text).join('\n');
+const source = ['src/config.js', 'src/localdb.js', 'src/customfields.jsx', 'src/products.jsx', 'src/documents.jsx', 'src/app.jsx'].map(text).join('\n');
 const app = transformSync(source, { loader: 'jsx', jsx: 'transform', target: 'es2020', charset: 'utf8' }).code;
 
 execFileSync(process.execPath, [nm + 'tailwindcss/lib/cli.js', '-c', 'tailwind.config.cjs', '-i', 'src/tailwind.css', '-o', 'dist/tw.css', '--minify'], { stdio: 'ignore' });

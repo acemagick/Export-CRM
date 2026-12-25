@@ -127,7 +127,7 @@ function ItemRows({ items, onChange, gstType }) {
   return <div className="space-y-3">
     {items.map((item, idx) => <div key={idx} className="border border-gray-100 rounded-xl p-3 item-row">
       <div className="flex gap-2 items-end mb-2">
-        <label className="flex-1">{L({ children: 'Product / description' })}<input value={item.desc} onChange={e => set(idx, 'desc', e.target.value)} placeholder="Product name" className={CELL} /></label>
+        <div className="flex-1">{L({ children: 'Product / description' })}<ProductPicker item={item} onPick={next => onChange(items.map((it, i) => i === idx ? next : it))} onType={v => onChange(items.map((it, i) => i === idx ? { ...it, desc: v, productId: undefined, extra: undefined } : it))} /></div>
         <button onClick={() => onChange(items.filter((_, i) => i !== idx))} title="Remove item" aria-label="Remove item" className="w-9 h-9 text-gray-400 hover:text-red-500"><i className="fa-solid fa-trash-can text-xs"></i></button>
       </div>
       <div className="item-grid">
@@ -138,6 +138,7 @@ function ItemRows({ items, onChange, gstType }) {
         <label>{L({ children: 'GST %' })}<input type="number" min="0" step="any" disabled={gstType === 'none'} value={gstType === 'none' ? 0 : (item.tax ?? 18)} onChange={e => set(idx, 'tax', num(e.target.value))} className={CELL + ' disabled:opacity-50'} /></label>
         <div className="text-right">{L({ children: 'Amount' })}<div className="py-2 text-sm font-semibold text-gray-800 whitespace-nowrap">{fmtMoney(itemAmount(item))}</div></div>
       </div>
+      {item.extra?.length > 0 && <div className="text-[11px] text-gray-500 mt-2">Also printed: {item.extra.map(x => `${x.label}: ${x.text}`).join(', ')}</div>}
     </div>)}
     <button onClick={() => onChange([...items, blankItem()])} className="text-xs text-brand-500 font-medium py-1"><i className="fa-solid fa-plus mr-1"></i>Add product</button>
   </div>;
@@ -280,7 +281,7 @@ function DocPreview({ kind, docId }) {
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px', marginBottom: '26px' }}><div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>Bill to</div><div style={{ fontSize: '16px', fontWeight: 600 }}>{doc.customerCompany || doc.customerName}</div>{doc.customerCompany && <p style={muted}>{doc.customerName}</p>}{doc.customerAddress && <p style={muted}>{doc.customerAddress}</p>}{doc.customerGstin && <p style={muted}>GSTIN: {doc.customerGstin}</p>}<p style={muted}>{[doc.customerPhone, doc.customerEmail].filter(Boolean).join('  |  ')}</p></div>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', marginBottom: '20px' }}>
           <thead><tr style={{ background: '#0B1120' }}><th style={th('left')}>#</th><th style={th('left')}>Product</th><th style={th('left')}>HSN/SAC</th><th style={th('right')}>Qty</th><th style={th('right')}>Rate</th><th style={th('right')}>GST</th><th style={th('right')}>Amount</th></tr></thead>
-          <tbody>{doc.items.map((it, i) => <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}><td style={td('left')}>{i + 1}</td><td style={{ ...td('left'), fontWeight: 500 }}>{it.desc}</td><td style={td('left')}>{it.hsn || '-'}</td><td style={{ ...td('right'), whiteSpace: 'nowrap' }}>{it.qty} {it.unit || ''}</td><td style={td('right')}>{fmtMoney(it.rate)}</td><td style={td('right')}>{doc.gstType === 'none' ? '-' : itemTax(it, doc) + '%'}</td><td style={{ ...td('right'), fontWeight: 600 }}>{fmtMoney(itemAmount(it))}</td></tr>)}</tbody>
+          <tbody>{doc.items.map((it, i) => <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}><td style={td('left')}>{i + 1}</td><td style={{ ...td('left'), fontWeight: 500 }}>{it.desc}{(it.extra || []).map((x, n) => <div key={n} style={{ fontSize: '11px', fontWeight: 400, color: '#475569' }}>{x.label}: {x.text}</div>)}</td><td style={td('left')}>{it.hsn || '-'}</td><td style={{ ...td('right'), whiteSpace: 'nowrap' }}>{it.qty} {it.unit || ''}</td><td style={td('right')}>{fmtMoney(it.rate)}</td><td style={td('right')}>{doc.gstType === 'none' ? '-' : itemTax(it, doc) + '%'}</td><td style={{ ...td('right'), fontWeight: 600 }}>{fmtMoney(itemAmount(it))}</td></tr>)}</tbody>
         </table>
         <div className="keep" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '26px' }}><table style={{ fontSize: '13px', borderCollapse: 'collapse', minWidth: '280px' }}><tbody>
           {[['Subtotal', c.subtotal], ...c.taxLines.map(t => [t.label, t.amount])].map(([l, a], i) => <tr key={i}><td style={{ padding: '6px 0', color: '#475569' }}>{l}</td><td style={{ padding: '6px 0', textAlign: 'right' }}>{fmtMoney(a)}</td></tr>)}
