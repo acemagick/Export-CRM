@@ -18,12 +18,12 @@ Built on a copy of Acemagick CRM. The original CRM repo and its database are not
 - `src/documents.jsx` - lead products, quotations, PI, invoices, PDF, company details
 - `src/customfields.jsx` - fields made by the admin (used by Products now, other sections later)
 - `src/products.jsx` - product list, product picker, Excel import
+- `src/entities.jsx` - Custom Entities: pipelines, stages, Kanban, automations, drag and drop menu
 - `src/app.jsx` - all other screens from the original CRM
 
 ## Module status
 1. Framework: PI and invoices - ready for demo
-   - Products with custom fields - ready for demo (first part of module 2)
-2. Custom Entities: Purchases and Expenses - not started
+2. Custom Entities (Products, Purchases, Expenses and your own) - ready for demo
 3. Tally Integration - not started
 4. Purchase scanning - not started
 5. Expense scanning - not started
@@ -33,6 +33,8 @@ Built on a copy of Acemagick CRM. The original CRM repo and its database are not
 
 ## Before going live
 - Create a NEW Supabase project (never the original one) with the original tables,
-  security rules, and four new tables: `proformas`, `products`, `custom_fields` and `company_profile`.
+  security rules, and these new tables: `proformas`, `products`, `custom_fields`, `entities`,
+  `entity_items`, `menu_orders` and `company_profile`. Add the rows from `defaultEntities()`
+  to `entities` and `custom_fields` for each new company.
 - Document numbers are made in the browser. With many users, the database must
   make them, so two people cannot get the same number.

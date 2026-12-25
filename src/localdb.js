@@ -38,28 +38,43 @@ function demoSeed() {
       { id: 'p2', name: 'Steel rod 12mm', code: 'STL-12', unit: 'Pcs', price: 640, tax: 18 },
       { id: 'p3', name: 'Wall paint 20L', code: 'PNT-20', unit: 'Tin', price: 3200, tax: 18 }
     ].map(p => ({ hsn: '', description: '', active: true, custom: {}, createdAt: now, ...p }))),
-    custom_fields: [],
+    custom_fields: wrap(defaultEntities().fields),
+    entities: wrap(defaultEntities().entities),
+    menu_orders: [],
+    entity_items: wrap([
+      { id: 'e1', entityId: 'purchases', no: 1, title: 'Cement bill', stage: 'pur_new', items: [it('Cement 50kg bag', '', 50, 'Bag', 340, 18), it('Loading charge', '', 1, 'Nos', 500, 18)], custom: { f_purchases_0: 'Sample Supplier', f_purchases_2: 'SB-101' } },
+      { id: 'e2', entityId: 'purchases', no: 2, title: 'Paint bill', stage: 'pur_ok', amount: 24000, custom: { f_purchases_0: 'Sample Paints', f_purchases_2: 'SP-77' } },
+      { id: 'e3', entityId: 'expenses', no: 1, title: 'Taxi to customer', stage: 'exp_new', amount: 850, custom: { f_expenses_4: 'Travel' } }
+    ].map(r => ({ items: [], gstType: 'intra', leadId: '', files: [], assignedTo: 'u1', createdAt: now - day, updatedAt: now - day, activities: [{ type: 'note', text: 'Sample record', at: now - day, author: 'Demo Admin' }], ...r }))),
     quotations: [], proformas: [], invoices: [], calls: [], email_messages: [],
     email_config: [], whatsapp_config: [], company_profile: []
   };
 }
 
-// Checks that a products change fits in the browser before it is accepted,
+// Checks that a change fits in the browser before it is accepted,
 // so the demo never says "saved" when the browser is out of space.
-function demoHasRoom(products) {
+function demoHasRoom(rows, cache = 'products') {
   if (!DEMO_MODE) return true;
   const test = 'xcrmdb_test';
   try {
-    const old = (localStorage.getItem('exportcrm_products') || '').length;
-    // Products are kept twice: in the demo database and in the screen cache.
-    const extra = Math.max(0, JSON.stringify(products).length - old) * 2 + 50000;
+    const old = (localStorage.getItem('exportcrm_' + cache) || '').length;
+    // Rows are kept twice: in the demo database and in the screen cache.
+    const extra = Math.max(0, JSON.stringify(rows).length - old) * 2 + 50000;
     localStorage.setItem(test, 'x'.repeat(extra)); localStorage.removeItem(test); return true;
   } catch (e) { try { localStorage.removeItem(test); } catch (e2) {} return false; }
 }
 
+// Adds what newer versions need to demo data saved earlier, without losing entries.
+function demoUpgrade(db) {
+  const fresh = demoSeed();
+  if (!db.products) db.products = fresh.products;
+  if (!db.entities) { db.entities = fresh.entities; db.entity_items = fresh.entity_items; db.menu_orders = []; db.custom_fields = [...(db.custom_fields || []), ...fresh.custom_fields]; }
+  return db;
+}
+
 function createDemoDb() {
   const read = () => {
-    try { const raw = localStorage.getItem(DEMO_DB_KEY); if (raw) { const db = JSON.parse(raw); if (!db.products) db.products = demoSeed().products; return db; } } catch (e) { if (createDemoDb.mem) return createDemoDb.mem; }
+    try { const raw = localStorage.getItem(DEMO_DB_KEY); if (raw) { const db = JSON.parse(raw); return demoUpgrade(db); } } catch (e) { if (createDemoDb.mem) return createDemoDb.mem; }
     const fresh = demoSeed(); write(fresh); return fresh;
   };
   const write = db => {

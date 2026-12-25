@@ -31,7 +31,8 @@ function itemFromProduct(product, customFields, old) {
 }
 
 // Product box used in every document: type to search, or type a name that is not in the list.
-function ProductPicker({ item, onType, onPick }) {
+// `buying` hides our selling price, because a purchase has the supplier's price.
+function ProductPicker({ item, onType, onPick, buying }) {
   const { products, customFields } = useApp();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -54,7 +55,7 @@ function ProductPicker({ item, onType, onPick }) {
       onFocus={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onKeyDown={keys} onChange={e => { setAt(0); setOpen(true); onType(e.target.value); }} />
     {open && hits.length > 0 && <div data-product-list role="listbox" className="absolute left-0 right-0 z-30 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg overflow-y-auto" style={{ maxHeight: '210px' }}>
       {hits.map((p, i) => <div key={p.id} role="option" aria-selected={i === at} onMouseDown={e => { e.preventDefault(); pick(p); }} onMouseEnter={() => setAt(i)} className={'flex justify-between gap-3 px-3 py-2.5 text-sm cursor-pointer ' + (i === at ? 'bg-gray-100' : '')}>
-        <span className="text-gray-800">{p.name}{p.code && <span className="text-gray-500 text-xs ml-2">{p.code}</span>}</span><span className="text-gray-600 whitespace-nowrap">{fmtMoney(p.price)} / {p.unit}</span></div>)}
+        <span className="text-gray-800">{p.name}{p.code && <span className="text-gray-500 text-xs ml-2">{p.code}</span>}</span><span className="text-gray-600 whitespace-nowrap">{buying ? p.unit : `${fmtMoney(p.price)} / ${p.unit}`}</span></div>)}
     </div>}
   </div>;
 }
@@ -86,7 +87,7 @@ function ProductForm({ initial, onClose }) {
       <label className="block md:col-span-2"><span className="text-xs font-medium text-gray-500 mb-1 block">Description (for your team, not printed)</span><textarea rows={2} value={form.description || ''} onChange={e => set('description', e.target.value)} className={FIELD} /></label>
       {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
     </div>
-    {currentUser?.role === 'Admin' && <div className="mt-4">{addField ? <FieldEditor entity="product" rows={products} reserved={PRODUCT_RESERVED} onClose={() => setAddField(false)} /> : <button onClick={() => setAddField(true)} className="text-xs text-brand-500 font-medium py-2"><i className="fa-solid fa-plus mr-1"></i>Add your own field</button>}</div>}
+    {currentUser?.role === 'Admin' && <div className="mt-4">{addField ? <FieldEditor entity="product" rows={products} printable reserved={PRODUCT_RESERVED} onClose={() => setAddField(false)} /> : <button onClick={() => setAddField(true)} className="text-xs text-brand-500 font-medium py-2"><i className="fa-solid fa-plus mr-1"></i>Add your own field</button>}</div>}
     <div className="flex gap-3 mt-5"><button onClick={save} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{form.id ? 'Save changes' : 'Save product'}</button><button onClick={onClose} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
   </div>;
 }
@@ -104,6 +105,19 @@ function sheetDate(v) {
   if (typeof v === 'number') { const c = XLSX.SSF.parse_date_code(v); return c ? iso(c.y, c.m, c.d) : null; }
   let m = String(v).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if (m) return iso(+m[1], +m[2], +m[3]);
   m = String(v).trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/); return m ? iso(+m[3], +m[2], +m[1]) : null; // day first, as used in India
+}
+
+// Reads one Excel cell for a custom field: { value } or { error }.
+function readFieldCell(f, t, v) {
+  if (['number', 'money'].includes(f.type)) return { value: plainNumber(v) };
+  if (f.type === 'date') { const d = sheetDate(v); return d ? { value: d } : { error: `${f.name}: "${t}" is not a date` }; }
+  if (f.type === 'bool') return /^(yes|y|true|1)$/i.test(t) ? { value: true } : /^(no|n|false|0)$/i.test(t) ? { value: false } : { error: `${f.name}: use Yes or No` };
+  if (['select', 'multi'].includes(f.type)) {
+    const parts = f.type === 'multi' ? t.split(',').map(s => s.trim()).filter(Boolean) : [t];
+    const found = parts.map(x => f.options.find(o => sameText(o, x))); const miss = parts[found.indexOf(undefined)];
+    return miss !== undefined ? { error: `${f.name}: "${miss}" is not one of the choices` } : { value: f.type === 'multi' ? found : found[0] };
+  }
+  return { value: f.type === 'url' ? safeUrl(t) || t : t };
 }
 
 // Reads a sheet and works out what would change. Nothing is saved here.
@@ -139,15 +153,7 @@ function readProductSheet(ws, products, fields) {
     let wrong = '';
     for (const f of fields) {
       const key = 'f:' + f.id; if (!text(key)) continue;
-      const t = text(key), v = raw[r][cols[key]];
-      if (['number', 'money'].includes(f.type)) p.custom[f.id] = plainNumber(v);
-      else if (f.type === 'date') { const d = sheetDate(v); if (d) p.custom[f.id] = d; else wrong = `${f.name}: "${t}" is not a date`; }
-      else if (f.type === 'bool') { if (/^(yes|y|true|1)$/i.test(t)) p.custom[f.id] = true; else if (/^(no|n|false|0)$/i.test(t)) p.custom[f.id] = false; else wrong = `${f.name}: use Yes or No`; }
-      else if (['select', 'multi'].includes(f.type)) {
-        const parts = f.type === 'multi' ? t.split(',').map(s => s.trim()).filter(Boolean) : [t];
-        const found = parts.map(x => f.options.find(o => sameText(o, x))); const miss = parts[found.indexOf(undefined)];
-        if (miss !== undefined) wrong = `${f.name}: "${miss}" is not one of the choices`; else p.custom[f.id] = f.type === 'multi' ? found : found[0];
-      } else p.custom[f.id] = f.type === 'url' ? safeUrl(t) || t : t;
+      const got = readFieldCell(f, text(key), raw[r][cols[key]]); if (got.error) wrong = got.error; else p.custom[f.id] = got.value;
     }
     wrong = wrong || checkProduct(p, next, fields);
     if (wrong) { bad(wrong); continue; }
@@ -209,7 +215,7 @@ function ProductsView() {
   const Btn = (label, fn, color = 'text-gray-600') => <button onClick={fn} className={'px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs font-medium whitespace-nowrap hover:bg-gray-50 ' + color}>{label}</button>;
   return <div className="fade-in">
     {admin && <div className="flex gap-2 mb-5">{Pill('list', 'Product list', page === 'list', () => setPage('list'))}{Pill('fields', 'Fields', page === 'fields', () => setPage('fields'))}</div>}
-    {page === 'fields' ? <FieldsManager entity="product" rows={products} fixed={PRODUCT_COLUMNS.map(c => c[1])} reserved={PRODUCT_RESERVED} /> : <>
+    {page === 'fields' ? <FieldsManager entity="product" printable note="Invoices and Tally need these, so they are always there." rows={products} fixed={PRODUCT_COLUMNS.map(c => c[1])} reserved={PRODUCT_RESERVED} /> : <>
       {importing && <ProductImport onClose={() => setImporting(false)} />}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div className="flex flex-wrap gap-2">{[['active', 'Active', products.filter(isOn).length], ['off', 'Off', products.filter(p => !isOn(p)).length], ['all', 'All', products.length]].map(([v, l, n]) => Pill(v, `${l} (${n})`, tab === v, () => setTab(v)))}</div>

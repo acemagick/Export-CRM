@@ -78,10 +78,10 @@ function FieldInput({ field, value, onChange }) {
     case 'multi': return <div>{label}<div className="flex flex-wrap gap-2">{field.options.map(o => { const on = (value || []).includes(o); return <button type="button" key={o} aria-pressed={on} onClick={() => onChange(on ? value.filter(x => x !== o) : [...(value || []), o])} className={'px-3 py-2 rounded-lg text-xs font-medium border ' + (on ? 'bg-brand-500 border-brand-500 text-white' : 'bg-white border-gray-200 text-gray-600')}>{o}</button>; })}</div></div>;
     case 'bool': return wrap(<select value={value === true ? 'y' : value === false ? 'n' : ''} onChange={e => onChange(e.target.value === '' ? '' : e.target.value === 'y')} className={FIELD}><option value="">-- Select --</option><option value="y">Yes</option><option value="n">No</option></select>);
     case 'file': {
-      const files = value || [];
+      const files = value || []; const max = field.max || MAX_FILES;
       const add = async e => {
         const picked = [...e.target.files]; e.target.value = '';
-        if (files.length + picked.length > MAX_FILES) return toast(`You can add up to ${MAX_FILES} files here`, 'error');
+        if (files.length + picked.length > max) return toast(`You can add up to ${max} files here`, 'error');
         setBusy(true);
         try { const done = []; for (const f of picked) done.push(await readSmallFile(f)); onChange([...files, ...done]); }
         catch (err) { toast(err.message && /too big/.test(err.message) ? err.message : 'This file could not be read', 'error'); }
@@ -90,7 +90,7 @@ function FieldInput({ field, value, onChange }) {
       return <div className="md:col-span-2">{label}<div className="flex flex-wrap items-center gap-2">
         {files.map((f, i) => <span key={i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700">{f.image && <img src={f.data} alt="" className="w-8 h-8 object-cover rounded" />}{f.name}<button type="button" aria-label={'Remove ' + f.name} onClick={() => onChange(files.filter((_, n) => n !== i))} className="text-gray-400 hover:text-red-500"><i className="fa-solid fa-xmark"></i></button></span>)}
         <label className="cursor-pointer border border-gray-200 rounded-lg px-3 py-2 text-xs font-medium text-brand-500 hover:bg-gray-50">{busy ? 'Reading...' : 'Choose file'}<input type="file" multiple onChange={add} className="hidden" /></label>
-        <span className="text-[11px] text-gray-500">Up to {MAX_FILES} files, {MAX_FILE_KB} KB each. Photos are made smaller.</span>
+        <span className="text-[11px] text-gray-500">Up to {max} files, {MAX_FILE_KB} KB each. Photos are made smaller.</span>
       </div></div>;
     }
     default: return txt('text');
@@ -105,7 +105,7 @@ function FieldValue({ field, value }) {
 }
 
 // Create or edit one field. `rows` are the saved records, used to protect existing data.
-function FieldEditor({ entity, field, rows, reserved, onClose }) {
+function FieldEditor({ entity, field, rows, reserved, onClose, printable }) {
   const { customFields, setCustomFields, toast } = useApp();
   const [form, setForm] = useState(() => ({ name: '', type: 'text', required: false, inList: false, onPdf: false, ...field, optionText: (field?.options || []).join('\n') }));
   const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
@@ -135,12 +135,12 @@ function FieldEditor({ entity, field, rows, reserved, onClose }) {
       <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">Field type</span><select value={form.type} disabled={used.length > 0} onChange={e => set('type', e.target.value)} className={FIELD + ' disabled:opacity-60'}>{Object.entries(FIELD_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>{used.length > 0 && <span className="text-[11px] text-gray-500 mt-1 block">The type is locked because {used.length} record{used.length > 1 ? 's use' : ' uses'} this field.</span>}</label>
       {isList && <label className="block md:col-span-2"><span className="text-xs font-medium text-gray-500 mb-1 block">Choices (one on each line) *</span><textarea rows={4} value={form.optionText} onChange={e => set('optionText', e.target.value)} placeholder={'Small\nMedium\nLarge'} className={FIELD} /></label>}
     </div>
-    <div className="flex flex-wrap gap-x-6 gap-y-2">{Check('required', 'Required')}{Check('inList', 'Show in list')}{Check('onPdf', 'Print on PI and invoice', form.type === 'file')}</div>
+    <div className="flex flex-wrap gap-x-6 gap-y-2">{Check('required', 'Required')}{Check('inList', printable ? 'Show in list' : 'Show in list and Kanban')}{printable && Check('onPdf', 'Print on PI and invoice', form.type === 'file')}</div>
     <div className="flex gap-3"><button type="button" onClick={save} className="bg-brand-500 text-white px-5 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">Save field</button><button type="button" onClick={onClose} className="bg-gray-100 text-gray-600 px-5 py-2.5 rounded-xl text-sm font-medium">Close</button></div>
   </div>;
 }
 
-function FieldsManager({ entity, rows, fixed, reserved }) {
+function FieldsManager({ entity, rows, fixed, reserved, printable, note }) {
   const { customFields, setCustomFields, toast } = useApp();
   const [editing, setEditing] = useState(null);
   const [drag, setDrag] = useState(null);
@@ -159,15 +159,15 @@ function FieldsManager({ entity, rows, fixed, reserved }) {
   return <div className="space-y-4 max-w-4xl">
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
       <div className="text-sm font-semibold text-gray-800 mb-1">Fixed fields</div>
-      <p className="text-xs text-gray-500 mb-3">Invoices and Tally need these, so they are always there.</p>
+      <p className="text-xs text-gray-500 mb-3">{note || 'Every record has these, so they cannot be removed.'}</p>
       <div className="flex flex-wrap gap-2">{fixed.map(f => <span key={f} className="px-3 py-1.5 rounded-lg bg-gray-100 text-gray-600 text-xs font-medium"><i className="fa-solid fa-lock mr-1.5 text-[10px]"></i>{f}</span>)}</div>
     </div>
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
       <div className="flex items-center justify-between gap-3 mb-3"><div><div className="text-sm font-semibold text-gray-800">Your fields</div><p className="text-xs text-gray-500">Drag a field, or use the arrows, to change the order.</p></div>{!editing && <button onClick={() => setEditing('new')} className="bg-brand-500 hover:bg-brand-600 text-white px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap"><i className="fa-solid fa-plus mr-1.5"></i>Add field</button>}</div>
-      {editing === 'new' && <FieldEditor entity={entity} rows={rows} reserved={reserved} onClose={() => setEditing(null)} />}
+      {editing === 'new' && <FieldEditor printable={printable} entity={entity} rows={rows} reserved={reserved} onClose={() => setEditing(null)} />}
       {!fields.length && !editing && <p className="text-sm text-gray-500 py-6 text-center">No fields of your own yet. Click "Add field" to create one, such as Brand or Size.</p>}
       <div className="divide-y divide-gray-100">{fields.map((f, i) => editing === f.id
-        ? <div key={f.id} className="py-3"><FieldEditor entity={entity} field={f} rows={rows} reserved={reserved} onClose={() => setEditing(null)} /></div>
+        ? <div key={f.id} className="py-3"><FieldEditor printable={printable} entity={entity} field={f} rows={rows} reserved={reserved} onClose={() => setEditing(null)} /></div>
         : <div key={f.id} data-field={f.name} draggable onDragStart={e => { e.dataTransfer.setData('text/plain', f.id); setDrag(f.id); }} onDragEnd={() => setDrag(null)} onDragOver={e => { if (drag) e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (drag) move(drag, i); setDrag(null); }} className={'flex flex-wrap items-center gap-2 py-2.5 ' + (drag === f.id ? 'opacity-40' : '')}>
           <i className="fa-solid fa-grip-vertical text-gray-300 cursor-grab"></i>
           <div className="flex-1 min-w-[150px]"><div className={'text-sm font-medium ' + (f.hidden ? 'text-gray-400' : 'text-gray-800')}>{f.name}{f.required && ' *'}{f.hidden && ' (hidden)'}</div><div className="text-[11px] text-gray-500">{[FIELD_TYPES[f.type], f.inList && 'in list', f.onPdf && 'on PI and invoice'].filter(Boolean).join(' · ')}</div></div>

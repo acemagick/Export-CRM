@@ -120,14 +120,14 @@ function useDocs() {
   return { store, blank, create, update, fromLead, convert, cancel, customerFromLead };
 }
 
-function ItemRows({ items, onChange, gstType }) {
+function ItemRows({ items, onChange, gstType, buying }) {
   const set = (idx, key, val) => onChange(items.map((it, i) => i === idx ? { ...it, [key]: val } : it));
   const num = v => v === '' ? '' : Math.max(0, Number(v));
   const L = ({ children }) => <span className="text-[10px] text-gray-500 block mb-1">{children}</span>;
   return <div className="space-y-3">
     {items.map((item, idx) => <div key={idx} className="border border-gray-100 rounded-xl p-3 item-row">
       <div className="flex gap-2 items-end mb-2">
-        <div className="flex-1">{L({ children: 'Product / description' })}<ProductPicker item={item} onPick={next => onChange(items.map((it, i) => i === idx ? next : it))} onType={v => onChange(items.map((it, i) => i === idx ? { ...it, desc: v, productId: undefined, extra: undefined } : it))} /></div>
+        <div className="flex-1">{L({ children: 'Product / description' })}<ProductPicker item={item} buying={buying} onPick={next => onChange(items.map((it, i) => i === idx ? (buying ? { ...next, rate: it.rate, extra: undefined } : next) : it))} onType={v => onChange(items.map((it, i) => i === idx ? { ...it, desc: v, productId: undefined, extra: undefined } : it))} /></div>
         <button onClick={() => onChange(items.filter((_, i) => i !== idx))} title="Remove item" aria-label="Remove item" className="w-9 h-9 text-gray-400 hover:text-red-500"><i className="fa-solid fa-trash-can text-xs"></i></button>
       </div>
       <div className="item-grid">
@@ -312,6 +312,7 @@ function LeadProducts({ leadId, canEdit }) {
       <ItemRows items={items} gstType={lead.gstType || 'intra'} onChange={next => patch({ items: next })} />
       {items.length > 0 && <Totals doc={lead} />}
     </> : items.map((i, n) => <div key={n} className="flex justify-between text-sm text-gray-700 py-1"><span>{i.desc} x {i.qty}</span><span>{fmtMoney(itemAmount(i))}</span></div>)}
+    <LeadExtras lead={lead} canEdit={canEdit} />
   </div>;
 }
 
