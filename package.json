@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/module1.mjs && node test/products.mjs && node test/entities.mjs"
+    "test": "node test/module1.mjs && node test/products.mjs && node test/entities.mjs && node test/full.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

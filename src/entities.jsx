@@ -111,7 +111,7 @@ const StageTag = ({ stage }) => stage ? <span className="px-2.5 py-1 rounded-ful
 
 // ---- One record: form ----
 function ItemForm({ entity, initial, keepOpen }) {
-  const { customFields, users, leads, currentUser, setModalContent, toast } = useApp();
+  const { customFields, users, leads, roles, currentUser, setModalContent, toast } = useApp();
   const { save } = useEntityItems();
   const fields = fieldsOf(customFields, entity.id);
   const [form, setForm] = useState(() => ({ entityId: entity.id, title: '', amount: '', items: [], gstType: 'intra', stage: entity.pipelines[0].stages[0].id, assignedTo: currentUser?.id || '', leadId: '', files: [], custom: {}, ...initial }));
@@ -133,7 +133,7 @@ function ItemForm({ entity, initial, keepOpen }) {
       {Box(lines ? 'Amount ₹ (added up from the products)' : 'Amount ₹', <input type="number" min="0" step="any" disabled={lines} value={lines ? itemValue(form) : form.amount} onChange={e => set('amount', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD + ' disabled:opacity-60'} />)}
       {entity.hasStages && !form.id && Box('Stage', <select value={form.stage} onChange={e => set('stage', e.target.value)} className={FIELD}>{entity.pipelines.map(p => <optgroup key={p.id} label={p.name}>{p.stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>)}</select>)}
       {Box('Responsible person', <select value={form.assignedTo || ''} onChange={e => set('assignedTo', e.target.value)} className={FIELD}><option value="">-- Select --</option>{users.filter(u => u.status !== 'removed').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select>)}
-      {Box('Lead (optional)', <select value={form.leadId || ''} onChange={e => set('leadId', e.target.value)} className={FIELD}><option value="">-- None --</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select>)}
+      {Box('Lead (optional)', <select value={form.leadId || ''} onChange={e => set('leadId', e.target.value)} className={FIELD}><option value="">-- None --</option>{leads.filter(l => l.id === form.leadId || canUserAccessLead(l, currentUser, roles, 'view')).map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select>)}
       {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
       <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />
     </div>
@@ -152,7 +152,7 @@ function ItemDetail({ id }) {
   const row = entityItems.find(r => r.id === id); const entity = row && entities.find(e => e.id === row.entityId);
   if (!row || !entity) return null;
   const canEdit = canUserAccessLead(row, currentUser, roles, 'edit');
-  const fields = fieldsOf(customFields, entity.id); const lead = leads.find(l => l.id === row.leadId);
+  const fields = fieldsOf(customFields, entity.id); const lead = leads.find(l => l.id === row.leadId && canUserAccessLead(l, currentUser, roles, 'view'));
   const source = entityItems.find(r => r.id === row.sourceId); const sourceEntity = source && entities.find(e => e.id === source.entityId);
   const lines = validItems(row.items);
   const send = () => { if (text.trim()) { comment(id, text.trim()); setText(''); } };

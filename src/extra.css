@@ -1,3 +1,9 @@
 .item-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end}
 @media(max-width:768px){.item-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#lead-products{max-height:none!important;padding-left:14px;padding-right:14px}}
 [data-theme="dark"] [data-pdf] .bg-white{background:#fff!important}
+/* dark mode: readable links, menu and comment box */
+[data-theme="dark"] main .text-brand-500,[data-theme="dark"] main .text-brand-600,[data-theme="dark"] .fixed .text-brand-500,[data-theme="dark"] .fixed .text-brand-600{color:#7fb0ff!important}
+[data-theme="dark"] [data-pdf] *{border-color:#e2e8f0}
+[data-theme="dark"] #sidebar .nav-item{color:#cbd5e1!important}
+[data-theme="dark"] #sidebar .nav-item.active{color:#fff!important}
+[data-theme="dark"] .bg-gray-50\/50,[data-theme="dark"] .bg-gray-50\/30{background:transparent!important}

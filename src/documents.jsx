@@ -63,6 +63,16 @@ const CELL = 'w-full border border-gray-200 rounded-lg px-2 py-2 text-sm bg-whit
 const isoDate = ts => { if (!ts) return ''; const d = new Date(ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const fromIso = v => v ? new Date(v + 'T00:00:00').getTime() : null;
 
+// People who are not Admin see a document only when it belongs to a lead they can
+// see, or when they made it themselves.
+function canSeeDoc(doc, leads, user, roles) {
+  if (user?.role === 'Admin' || (doc.createdBy && doc.createdBy === user?.id)) return true;
+  if (roles.find(r => r.id === user?.role_id)?.record_scope === 'all') return true;
+  const lead = doc.leadId && leads.find(l => l.id === doc.leadId);
+  return !!lead && canUserAccessLead(lead, user, roles, 'view');
+}
+const myLeads = (leads, user, roles) => leads.filter(l => canUserAccessLead(l, user, roles, 'view'));
+
 // Shared actions: create a document, and turn one kind into another.
 function useDocs() {
   const app = useApp();
@@ -82,7 +92,7 @@ function useDocs() {
     };
   };
   const create = (kind, doc) => {
-    const saved = { ...doc, items: validItems(doc.items), id: genId(), createdAt: Date.now(), updatedAt: Date.now() };
+    const saved = { ...doc, items: validItems(doc.items), id: genId(), createdBy: currentUser?.id || '', createdAt: Date.now(), updatedAt: Date.now() };
     store[kind][1](prev => [...prev, saved]);
     logOnLead(saved.leadId, `${DOC_KINDS[kind].one} ${saved.number} created (${fmtMoney(calcDoc(saved).total)})`);
     toast(`${DOC_KINDS[kind].one} ${saved.number} created`);
@@ -155,7 +165,8 @@ function Totals({ doc }) {
 
 function DocForm({ kind, initial, onClose }) {
   const k = DOC_KINDS[kind];
-  const { leads, toast } = useApp();
+  const { leads: allLeads, currentUser, roles, toast } = useApp();
+  const leads = myLeads(allLeads, currentUser, roles);
   const { create, update, customerFromLead } = useDocs();
   const [form, setForm] = useState(() => ({ gstType: 'intra', ...initial, items: initial.items.map(i => ({ ...i, tax: itemTax(i, initial) })) }));
   const set = (key, val) => setForm(prev => ({ ...prev, [key]: val }));
@@ -191,9 +202,10 @@ function DocForm({ kind, initial, onClose }) {
 
 function DocsView({ kind }) {
   const k = DOC_KINDS[kind];
-  const { setModalContent, toast } = useApp();
+  const { setModalContent, toast, leads, currentUser, roles } = useApp();
   const { store, blank, update, convert, cancel } = useDocs();
-  const [docs, setDocs] = store[kind];
+  const [allDocs, setDocs] = store[kind];
+  const docs = allDocs.filter(d => canSeeDoc(d, leads, currentUser, roles));
   const [form, setForm] = useState(null);
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');

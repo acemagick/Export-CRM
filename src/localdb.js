@@ -123,13 +123,28 @@ function createDemoDb() {
     then(ok, bad) { return Promise.resolve().then(() => this.run()).then(ok, bad); }
   }
 
-  const channel = { on() { return channel; }, subscribe() { return channel; } };
+  // Tells this tab about changes made in another tab, as the online database would.
+  const newChannel = () => {
+    const calls = [];
+    const listen = e => {
+      if (e.key !== DEMO_DB_KEY || !e.newValue) return;
+      let before = {}, after = {};
+      try { before = JSON.parse(e.oldValue || '{}'); after = JSON.parse(e.newValue); } catch (err) { return; }
+      calls.forEach(({ table, cb }) => {
+        const old = new Map((before[table] || []).map(r => [r.id, r])), now = new Map((after[table] || []).map(r => [r.id, r]));
+        now.forEach((r, id) => { if (JSON.stringify(old.get(id)) !== JSON.stringify(r)) cb({ eventType: old.has(id) ? 'UPDATE' : 'INSERT', new: r, old: old.get(id) || {} }); });
+        old.forEach((r, id) => { if (!now.has(id)) cb({ eventType: 'DELETE', new: {}, old: r }); });
+      });
+    };
+    const ch = { on(type, filter, cb) { calls.push({ table: filter.table, cb }); return ch; }, subscribe() { window.addEventListener('storage', listen); return ch; }, stop() { window.removeEventListener('storage', listen); } };
+    return ch;
+  };
   const session = () => { try { const id = localStorage.getItem(DEMO_SESSION_KEY); return id ? { user: { id } } : null; } catch (e) { return null; } };
   const no = { data: {}, error: { message: 'This is not available in demo mode.' } };
   return {
     from: t => new Query(t),
-    channel: () => channel,
-    removeChannel() {},
+    channel: newChannel,
+    removeChannel: ch => ch?.stop?.(),
     rpc: async () => ({ data: null, error: no.error }),
     auth: {
       getSession: async () => ({ data: { session: session() } }),
