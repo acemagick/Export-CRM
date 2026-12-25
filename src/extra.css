@@ -1,0 +1,3 @@
+.item-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end}
+@media(max-width:768px){.item-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#lead-products{max-height:none!important;padding-left:14px;padding-right:14px}}
+[data-theme="dark"] [data-pdf] .bg-white{background:#fff!important}

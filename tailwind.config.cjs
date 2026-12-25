@@ -1,0 +1,1 @@
+module.exports={content:['./src/*.{js,jsx}'],theme:{extend:{colors:{brand:{50:'#eef4ff',100:'#dbe7ff',200:'#b8d0ff',300:'#8ab0ff',400:'#4d84f5',500:'#1a5fdb',600:'#004AAD',700:'#003a87',800:'#032c68',900:'#062350'},accentGreen:{500:'#349226',600:'#2a7a1f'},accentOrange:{500:'#F18125',600:'#e06f15'},sidebar:'#0B1120'},fontFamily:{sans:['DM Sans','sans-serif']}}}}

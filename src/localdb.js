@@ -1,0 +1,127 @@
+// Demo-mode database. It answers the same calls the app makes to Supabase, but
+// keeps everything in this browser, so the screens do not change when going live.
+const DEMO_DB_KEY = 'xcrmdb_v1';
+const DEMO_SESSION_KEY = 'xcrmdb_session';
+const DEMO_SINGLETONS = ['email_config', 'whatsapp_config', 'company_profile'];
+
+function demoSeed() {
+  const day = 864e5, now = Date.now();
+  const wrap = rows => rows.map(r => ({ id: r.id, data: r }));
+  const lead = (id, name, company, phone, email, interest, stage, age, items) => ({
+    id, name, company, phone, email, interest, stage, budget: '', timeline: '', source: 'Website',
+    assignedTo: 'u1', notes: '', address: '', gstin: '', gstType: 'intra', items,
+    createdAt: now - age * day, updatedAt: now - day,
+    closedAt: stage === 'won' ? now : undefined,
+    activities: [{ type: 'note', text: 'Lead created', at: now - age * day, author: 'Demo Admin' }]
+  });
+  const it = (desc, hsn, qty, unit, rate, tax) => ({ desc, hsn, qty, unit, rate, tax });
+  return {
+    users: [
+      { id: 'u1', name: 'Demo Admin', email: 'admin@demo.example', phone: '', role: 'Admin', role_id: null, status: 'active', memberships: [{ deptId: 'org_root', role: 'head', isPrimary: true }] },
+      { id: 'u2', name: 'Demo Sales Agent', email: 'agent@demo.example', phone: '', role: 'Agent', role_id: 'r1', status: 'active', memberships: [{ deptId: 'org_sales', role: 'employee', isPrimary: true }] }
+    ],
+    roles: [{ id: 'r1', name: 'Sales Agent', description: 'Sees own leads', record_scope: 'own', is_system: false, permissions: { leads: { view: true, create: true, edit: true, delete: false, import: false, export: false }, whatsapp: { view: true, send: true }, company_structure: { view: true }, roles_permissions: { view: false } } }],
+    invitations: [],
+    org_departments: wrap([
+      { id: 'org_root', name: 'Demo Company', parentId: null, headUserId: 'u1', deputyUserId: null },
+      { id: 'org_sales', name: 'Sales', parentId: 'org_root', headUserId: null, deputyUserId: null }
+    ]),
+    pipelines: wrap(INITIAL_PIPELINES),
+    tunnels: [],
+    leads: wrap([
+      lead('l1', 'Sample Customer A', 'Sample Builders', '+91 90000 00001', 'a@demo.example', 'Cement', 'new', 2, [it('Cement 50kg bag', '', 100, 'Bag', 380, 18), it('Steel rod 12mm', '', 50, 'Pcs', 640, 18)]),
+      lead('l2', 'Sample Customer B', 'Sample Traders', '+91 90000 00002', 'b@demo.example', 'Tiles', 'contacted', 5, []),
+      lead('l3', 'Sample Customer C', 'Sample Homes', '+91 90000 00003', 'c@demo.example', 'Paint', 'won', 9, [it('Wall paint 20L', '', 10, 'Tin', 3200, 18)])
+    ]),
+    quotations: [], proformas: [], invoices: [], calls: [], email_messages: [],
+    email_config: [], whatsapp_config: [], company_profile: []
+  };
+}
+
+function createDemoDb() {
+  const read = () => {
+    try { const raw = localStorage.getItem(DEMO_DB_KEY); if (raw) return JSON.parse(raw); } catch (e) { if (createDemoDb.mem) return createDemoDb.mem; }
+    const fresh = demoSeed(); write(fresh); return fresh;
+  };
+  const write = db => {
+    createDemoDb.mem = db;
+    try { localStorage.setItem(DEMO_DB_KEY, JSON.stringify(db)); return null; }
+    catch (e) { return { message: 'Browser storage is full or blocked: data not saved.' }; }
+  };
+  const copy = x => JSON.parse(JSON.stringify(x));
+
+  class Query {
+    constructor(table) { this.table = table; this.op = 'select'; this.filters = []; this.one = null; }
+    select() { return this; }
+    insert(rows) { this.op = 'insert'; this.rows = [].concat(rows); return this; }
+    upsert(rows) { this.op = 'upsert'; this.rows = [].concat(rows); return this; }
+    update(patch) { this.op = 'update'; this.patch = patch; return this; }
+    delete() { this.op = 'delete'; return this; }
+    eq(k, v) { this.filters.push(r => r[k] === v); return this; }
+    in(k, vs) { this.filters.push(r => vs.includes(r[k])); return this; }
+    order(k) { this.sort = k; return this; }
+    single() { this.one = 'single'; return this; }
+    maybeSingle() { this.one = 'maybe'; return this; }
+    run() {
+      const db = read();
+      let rows = db[this.table] || [];
+      const hit = r => this.filters.every(f => f(r));
+      let out, error = null;
+      if (this.op === 'select') {
+        out = rows.filter(hit);
+        if (this.sort) out = out.slice().sort((a, b) => String(a[this.sort]).localeCompare(String(b[this.sort])));
+      } else {
+        if (this.op === 'insert' || this.op === 'upsert') {
+          out = this.rows.map(r => ({ ...r, id: DEMO_SINGLETONS.includes(this.table) ? 'one' : (r.id || genId()) }));
+          const ids = new Set(out.map(r => r.id));
+          rows = [...rows.filter(r => !ids.has(r.id)), ...out];
+        } else if (this.op === 'update') {
+          rows = rows.map(r => hit(r) ? { ...r, ...this.patch } : r); out = rows.filter(hit);
+        } else { out = rows.filter(hit); rows = rows.filter(r => !hit(r)); }
+        error = write({ ...db, [this.table]: rows });
+      }
+      if (this.one) {
+        if (!out.length) return { data: null, error: this.one === 'single' ? { message: 'Not found' } : error };
+        return { data: copy(out[0]), error };
+      }
+      return { data: copy(out), error };
+    }
+    then(ok, bad) { return Promise.resolve().then(() => this.run()).then(ok, bad); }
+  }
+
+  const channel = { on() { return channel; }, subscribe() { return channel; } };
+  const session = () => { try { const id = localStorage.getItem(DEMO_SESSION_KEY); return id ? { user: { id } } : null; } catch (e) { return null; } };
+  const no = { data: {}, error: { message: 'This is not available in demo mode.' } };
+  return {
+    from: t => new Query(t),
+    channel: () => channel,
+    removeChannel() {},
+    rpc: async () => ({ data: null, error: no.error }),
+    auth: {
+      getSession: async () => ({ data: { session: session() } }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      signInWithPassword: async () => no, signUp: async () => no, verifyOtp: async () => no, resend: async () => no,
+      signOut: async () => { try { localStorage.removeItem(DEMO_SESSION_KEY); } catch (e) {} return { error: null }; }
+    }
+  };
+}
+
+function DemoLogin() {
+  const { setCurrentUser, setLoggedIn } = useApp();
+  const enter = async () => {
+    try { localStorage.setItem(DEMO_SESSION_KEY, 'u1'); } catch (e) {}
+    await loadProfileIntoSession('u1', setCurrentUser, setLoggedIn);
+  };
+  const reset = () => {
+    try { localStorage.removeItem(DEMO_DB_KEY); } catch (e) {}
+    createDemoDb.mem = null; clearLocalCache(); window.location.reload();
+  };
+  const [ask, setAsk] = useState(false);
+  return <div className="login-bg fixed inset-0 z-[200] flex items-center justify-center"><div className="w-full max-w-sm p-8">
+    <div className="flex items-center gap-3 mb-8"><img src={LOGO_DATA_URI} alt="Acemagick" style={{ height: '34px', width: 'auto' }} /><span className="text-white text-2xl font-bold">Export CRM</span></div>
+    <h2 className="text-2xl font-bold text-white mb-2">Demo mode</h2>
+    <p className="text-gray-300 text-sm mb-6">Sample data only, saved in this browser. It is not connected to the live Acemagick CRM.</p>
+    <button id="demo-enter" onClick={enter} className="w-full bg-brand-500 hover:bg-brand-600 text-white font-semibold py-3 rounded-xl text-sm">Open demo</button>
+    <button onClick={() => ask ? reset() : setAsk(true)} className="w-full mt-3 text-gray-300 hover:text-white py-2 text-xs">{ask ? 'Click again to erase demo data and start fresh' : 'Reset demo data'}</button>
+  </div></div>;
+}
