@@ -38,3 +38,10 @@ Built on a copy of Acemagick CRM. The original CRM repo and its database are not
   to `entities` and `custom_fields` for each new company.
 - Document numbers are made in the browser. With many users, the database must
   make them, so two people cannot get the same number.
+
+## Database (Supabase)
+- `supabase/schema.sql` is the script to run in a NEW project. It is made by `node supabase/make-schema.mjs`
+  from `schema.part1.sql` and the starting data in the code; change those, not `schema.sql`.
+- Test: `supabase/test.sh -h <host> -p <port> -U postgres` on an empty local PostgreSQL.
+- The screens still use demo mode until `src/config.js` has the project address and they are connected
+  to `save_rows` and `delete_rows`.
