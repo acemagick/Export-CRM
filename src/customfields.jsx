@@ -7,7 +7,7 @@ const FIELD_TYPES = {
   select: 'Dropdown (pick one)', multi: 'Dropdown (pick many)', bool: 'Yes / No', url: 'Link', file: 'File or photo'
 };
 const MAX_FILES = 3;
-const MAX_FILE_KB = 300; // the demo saves everything in the browser, so files must stay small
+const MAX_FILE_KB = 300; // files are saved inside the record, so they must stay small
 
 const fieldsOf = (customFields, entity, withHidden) => customFields
   .filter(f => f.entity === entity && (withHidden || !f.hidden))
@@ -59,7 +59,7 @@ async function readSmallFile(file) {
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
     return { name: file.name.replace(/\.\w+$/, '') + '.jpg', image: true, data: c.toDataURL('image/jpeg', 0.8) };
   }
-  if (file.size > MAX_FILE_KB * 1024) throw new Error(`${file.name} is too big. The demo limit is ${MAX_FILE_KB} KB.`);
+  if (file.size > MAX_FILE_KB * 1024) throw new Error(`${file.name} is too big. The limit is ${MAX_FILE_KB} KB.`);
   return { name: file.name, image: false, data: await asUrl(file) };
 }
 

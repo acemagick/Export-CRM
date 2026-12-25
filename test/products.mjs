@@ -20,7 +20,7 @@ const addField = async (name, type, o = {}) => {
   if (o.options) await lab('Choices', e).fill(o.options); if (o.req) await lab('Required', e).check(); if (o.list) await lab('Show in list', e).check(); if (o.pdf) await lab('Print on', e).check();
   await btn('Save field', e).click();
 };
-await p.goto('file://' + process.cwd() + '/dist/index.html'); await p.click('#demo-enter'); await nav('Products');
+await p.goto('file://' + process.cwd() + '/dist/index.html?demo=1'); await p.click('#demo-enter'); await nav('Products');
 ok('sample products listed', await row('Cement 50kg bag').count() === 1);
 // fields
 await btn('Fields').click();

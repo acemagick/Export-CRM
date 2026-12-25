@@ -14,7 +14,7 @@ const nav = l => p.locator('#sidebar a', { hasText: new RegExp('^' + l) }).first
 const row = n => p.locator(`tr[data-doc="${n}"]`);
 const close = () => p.locator('button[aria-label="Close"]').click();
 const shot = n => p.screenshot({ path: `test/out/${n}.png` });
-await p.goto('file://' + process.cwd() + '/dist/index.html');
+await p.goto('file://' + process.cwd() + '/dist/index.html?demo=1');
 await p.click('#demo-enter'); await p.waitForSelector('#sidebar'); await p.waitForTimeout(500); await shot('1-dashboard');
 ok('dashboard shows pipeline value 70,000', (await p.innerText('main')).includes('₹70,000'));
 await nav('Leads'); await p.getByText('Sample Customer B').first().click();

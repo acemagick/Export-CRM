@@ -43,5 +43,8 @@ Built on a copy of Acemagick CRM. The original CRM repo and its database are not
 - `supabase/schema.sql` is the script to run in a NEW project. It is made by `node supabase/make-schema.mjs`
   from `schema.part1.sql` and the starting data in the code; change those, not `schema.sql`.
 - Test: `supabase/test.sh -h <host> -p <port> -U postgres` on an empty local PostgreSQL.
-- The screens still use demo mode until `src/config.js` has the project address and they are connected
-  to `save_rows` and `delete_rows`.
+- The live site signs in with Supabase. Add `?demo=1` to the address for the demo (sample data in the browser).
+- `src/sync.js` loads and saves the records, `src/login.jsx` has sign in and invitations.
+- Live mode test: `node test/live.mjs` (needs a local PostgreSQL and PostgREST).
+- In Supabase, keep Authentication > Email > "Confirm email" off: the database already refuses anyone
+  without a valid invitation link.

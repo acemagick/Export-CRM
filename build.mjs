@@ -10,7 +10,7 @@ rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 
 // The files share one scope, so order matters: app.jsx starts the app and goes last.
-const source = ['src/config.js', 'src/localdb.js', 'src/customfields.jsx', 'src/products.jsx', 'src/documents.jsx', 'src/entities.jsx', 'src/app.jsx'].map(text).join('\n');
+const source = ['src/config.js', 'src/localdb.js', 'src/sync.js', 'src/login.jsx', 'src/customfields.jsx', 'src/products.jsx', 'src/documents.jsx', 'src/entities.jsx', 'src/app.jsx'].map(text).join('\n');
 const app = transformSync(source, { loader: 'jsx', jsx: 'transform', target: 'es2020', charset: 'utf8' }).code;
 
 execFileSync(process.execPath, [nm + 'tailwindcss/lib/cli.js', '-c', 'tailwind.config.cjs', '-i', 'src/tailwind.css', '-o', 'dist/tw.css', '--minify'], { stdio: 'ignore' });
@@ -31,7 +31,7 @@ const html = `<!DOCTYPE html>
 <title>Export CRM</title>
 <link rel="icon" type="image/png" href="${text('src/icon.txt')}">
 <style>${dm}${faCss}</style><style>${text('dist/tw.css')}</style><style>${text('src/original.css')}</style><style>${text('src/extra.css')}</style>
-<script>(function(){try{var v=localStorage.getItem('exportcrm_darkMode');document.documentElement.setAttribute('data-theme',v&&JSON.parse(v)?'dark':'light');}catch(e){}})();</script>
+<script>(function(){try{var v=localStorage.getItem((/[?&]demo/.test(location.search)?'exportcrm_':'xcrmlive_')+'darkMode');document.documentElement.setAttribute('data-theme',v&&JSON.parse(v)?'dark':'light');}catch(e){}})();</script>
 </head><body><div id="root"></div>
 ${libs.map(script).join('')}${script(`(()=>{${app}\n})();`)}</body></html>`;
 writeFileSync('dist/index.html', html);

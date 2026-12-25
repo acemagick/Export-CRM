@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
 const mod = { exports: {} }; new Function('module', 'exports', 'require', readFileSync('libraries/xlsx.full.min.js', 'utf8'))(mod, mod.exports, require); const XLSX = mod.exports;
-const b = await pw.chromium.launch({ channel: 'chrome' }); const URL0 = 'file://' + process.cwd() + '/dist/index.html';
+const b = await pw.chromium.launch({ channel: 'chrome' }); const URL0 = 'file://' + process.cwd() + '/dist/index.html?demo=1';
 let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'PASS' : 'FAIL', n, c ? '' : String(x).slice(0, 500)); };
 const errors = [];
 const start = async (o = {}) => { const c = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, timezoneId: 'Asia/Kolkata', ...o }); const p = await c.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text())); p.on('dialog', d => d.accept()); await p.goto(URL0); await p.click('#demo-enter'); await p.waitForSelector('[data-menu]'); await p.waitForTimeout(300); return p; };

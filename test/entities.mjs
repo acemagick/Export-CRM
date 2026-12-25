@@ -16,7 +16,7 @@ const said = async t => { await p.getByText(t).first().waitFor({ timeout: 4000 }
 const shot = async n => { await p.waitForTimeout(4000); await p.screenshot({ path: `test/out/${n}.png` }); };
 const col = s => p.locator(`[data-stage="${s}"]`), card = t => p.locator(`[data-card="${t}"]`), F = p.locator('[data-item-form]'), D = p.locator('[data-item-detail]');
 const shut = () => D.locator('button[aria-label="Close"]').click();
-await p.goto('file://' + process.cwd() + '/dist/index.html'); await p.click('#demo-enter');
+await p.goto('file://' + process.cwd() + '/dist/index.html?demo=1'); await p.click('#demo-enter');
 ok('menu has Custom Entities group', (await p.locator('nav').innerText()).replace(/\s+/g, ' ').match(/CUSTOM ENTITIES.*Products.*Purchases.*Expenses.*Manage entities/i));
 // purchases
 await nav('entity:purchases'); ok('Kanban with stage totals', (await col('New bill').innerText()).includes('₹20,650.00'), await col('New bill').innerText()); await shot('e1-kanban');
@@ -75,7 +75,7 @@ await p.locator('tr[data-row="Lunch"]').click(); await btn('Delete', D).click();
 await p.waitForTimeout(900); await p.reload(); await p.waitForSelector('[data-menu]'); await p.waitForTimeout(300); await nav(id); ok('own entity stays after refresh', await p.locator('.kanban-col').count() === 4, await p.locator('.kanban-col').count());
 // data saved by the previous version keeps working
 await p.evaluate(() => { const k = 'xcrmdb_v1', d = JSON.parse(localStorage[k]); delete d.entities; delete d.entity_items; delete d.menu_orders; d.custom_fields = [{ id: 'old', data: { id: 'old', entity: 'product', name: 'OldField', type: 'text', options: [], order: 1, inList: true } }]; localStorage[k] = JSON.stringify(d); });
-await p.goto('about:blank'); await p.goto('file://' + process.cwd() + '/dist/index.html'); await p.waitForSelector('[data-menu]'); await nav('entity:purchases'); ok('older data gets Purchases', await card('Cement bill').count() === 1); await nav('products'); ok('older product fields kept', /OldField/.test(await p.locator('thead').innerText()));
+await p.goto('about:blank'); await p.goto('file://' + process.cwd() + '/dist/index.html?demo=1'); await p.waitForSelector('[data-menu]'); await nav('entity:purchases'); ok('older data gets Purchases', await card('Cement bill').count() === 1); await nav('products'); ok('older product fields kept', /OldField/.test(await p.locator('thead').innerText()));
 // sales agent sees only own records, no settings
 await p.evaluate(() => localStorage.setItem('xcrmdb_session', 'u2')); await p.reload(); await p.waitForSelector('[data-menu]'); await p.waitForTimeout(400); await nav('entity:purchases'); await p.waitForTimeout(200); ok('agent: own records only, no settings', await card('Cement bill').count() === 0 && await btn('Settings').count() === 0 && await menu('entities').count() === 0);
 await p.setViewportSize({ width: 390, height: 800 }); await btn('Add Purchase').click(); await shot('e9-mobile'); ok('phone page does not overflow', await p.evaluate(() => document.documentElement.scrollWidth <= 391));
