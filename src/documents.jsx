@@ -242,7 +242,7 @@ function DocsView({ kind }) {
   </div>;
 }
 
-function DocPreview({ kind, docId }) {
+function DocPreview({ kind, docId, leadId }) {
   const { setModalContent, toast, companyProfile: me } = useApp();
   const { store, convert } = useDocs();
   const pdfRef = useRef(null);
@@ -266,8 +266,9 @@ function DocPreview({ kind, docId }) {
   return <div>
     <div className="flex flex-wrap items-center justify-between gap-2 p-5 border-b border-gray-100">
       <h2 className="text-lg font-bold text-gray-800">{k.one} {doc.number}</h2>
-      <div className="flex items-center gap-2">
-        {kind === 'proforma' && !['invoiced', 'cancelled'].includes(doc.status) && <button onClick={() => { const inv = convert('proforma', doc, 'invoice'); if (inv) setModalContent(<DocPreview kind="invoice" docId={inv.id} />); }} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium">Make invoice</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {leadId && <button onClick={() => setModalContent(<LeadDetail leadId={leadId} />)} className="border border-gray-200 text-gray-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50">Back to lead</button>}
+        {kind === 'proforma' && !['invoiced', 'cancelled'].includes(doc.status) && <button onClick={() => { const inv = convert('proforma', doc, 'invoice'); if (inv) setModalContent(<DocPreview kind="invoice" docId={inv.id} leadId={leadId} />); }} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium">Make invoice</button>}
         <button onClick={download} disabled={busy} className="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-medium"><i className={'fa-solid mr-2 ' + (busy ? 'fa-spinner fa-spin' : 'fa-download')}></i>{busy ? 'Making PDF...' : 'Download PDF'}</button>
         <button onClick={() => setModalContent(null)} aria-label="Close" className="text-gray-500 hover:text-gray-700 w-9 h-9"><i className="fa-solid fa-xmark text-lg"></i></button>
       </div>
@@ -295,24 +296,27 @@ function DocPreview({ kind, docId }) {
 
 // Products on a lead: adds up the lead value and makes a PI or invoice in one click.
 function LeadProducts({ leadId, canEdit }) {
-  const { leads, setLeads, setModalContent } = useApp();
+  const app = useApp();
+  const { leads, setLeads, setModalContent, entityItems, currentUser, roles } = app;
   const { fromLead } = useDocs();
+  const [tab, setTab] = useState('products');
   const lead = leads.find(l => l.id === leadId);
   if (!lead) return null;
   const items = lead.items || [];
   const patch = p => setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...p, updatedAt: Date.now() } : l));
-  const make = kind => { const d = fromLead(kind, lead); if (d) setModalContent(<DocPreview kind={kind} docId={d.id} />); };
+  const make = kind => { const d = fromLead(kind, lead); if (d) setModalContent(<DocPreview kind={kind} docId={d.id} leadId={leadId} />); };
+  const tabs = [['products', 'Products', validItems(items).length], ['docs', 'Documents', leadDocs(app, leadId).length], ['records', 'Purchases and expenses', entityItems.filter(r => r.leadId === leadId && canUserAccessLead(r, currentUser, roles, 'view')).length], ['files', 'Files', (lead.files || []).length]];
   return <div id="lead-products" className="px-6 py-4 border-b border-gray-100 overflow-y-auto shrink-0" style={{ maxHeight: '48vh' }}>
     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div><div className="text-sm font-semibold text-gray-800">Products</div><div className="text-xs text-gray-500">Lead value before GST: <b id="lead-value" className="text-gray-800">{fmtMoney(leadValue(lead))}</b></div></div>
-      {canEdit && <div className="flex gap-2"><button onClick={() => make('proforma')} className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-medium">Create PI</button><button onClick={() => make('invoice')} className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-xs font-medium">Create invoice</button></div>}
+      <div><div className="text-xs text-gray-500">Lead value before GST: <b id="lead-value" className="text-gray-800">{fmtMoney(leadValue(lead))}</b></div></div>
+      {canEdit && <div className="flex flex-wrap gap-2"><button onClick={() => make('quotation')} className="bg-brand-500 hover:bg-brand-600 text-white px-3 py-2 rounded-lg text-xs font-medium">Create quotation</button><button onClick={() => make('proforma')} className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-lg text-xs font-medium">Create PI</button><button onClick={() => make('invoice')} className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-xs font-medium">Create invoice</button></div>}
     </div>
-    {canEdit ? <>
+    <div className="flex flex-wrap gap-1.5 mb-3">{tabs.map(([v, l, n]) => <button key={v} data-lead-tab={v} onClick={() => setTab(v)} className={PILL(tab === v)}>{l}{n > 0 ? ` (${n})` : ''}</button>)}</div>
+    {tab === 'docs' ? <LeadDocuments lead={lead} /> : tab === 'records' ? <LeadRecords lead={lead} canEdit={canEdit} /> : tab === 'files' ? <LeadFiles lead={lead} canEdit={canEdit} /> : canEdit ? <>
       <label className="flex items-center gap-2 text-xs text-gray-500 mb-3">GST type<select value={lead.gstType || 'intra'} onChange={e => patch({ gstType: e.target.value })} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <ItemRows items={items} gstType={lead.gstType || 'intra'} onChange={next => patch({ items: next })} />
       {items.length > 0 && <Totals doc={lead} />}
     </> : items.map((i, n) => <div key={n} className="flex justify-between text-sm text-gray-700 py-1"><span>{i.desc} x {i.qty}</span><span>{fmtMoney(itemAmount(i))}</span></div>)}
-    <LeadExtras lead={lead} canEdit={canEdit} />
   </div>;
 }
 

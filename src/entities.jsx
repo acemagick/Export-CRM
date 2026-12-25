@@ -402,18 +402,46 @@ function EntitiesView() {
   </div>;
 }
 
-// ---- Files and linked records on a lead ----
-function LeadExtras({ lead, canEdit }) {
-  const { leads, setLeads, entities, entityItems, roles, currentUser, setModalContent, toast } = useApp();
+// ---- Tabs on a lead: documents, purchases and expenses, files ----
+const leadDocs = (app, leadId) => ['quotation', 'proforma', 'invoice'].flatMap(kind => ({ quotation: app.quotations, proforma: app.proformas, invoice: app.invoices })[kind].filter(d => d.leadId === leadId).map(doc => ({ kind, doc }))).sort((a, b) => (b.doc.createdAt || 0) - (a.doc.createdAt || 0));
+
+function LeadDocuments({ lead }) {
+  const app = useApp();
+  const docs = leadDocs(app, lead.id);
+  if (!docs.length) return <p className="text-sm text-gray-500 py-3">No documents yet. Add products, then use the buttons above.</p>;
+  return <div className="divide-y divide-gray-100">{docs.map(({ kind, doc }) => <button key={doc.id} data-lead-doc={doc.number} onClick={() => app.setModalContent(<DocPreview kind={kind} docId={doc.id} leadId={lead.id} />)} className="w-full flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-left text-sm hover:bg-gray-50">
+    <span className="font-medium text-brand-500">{doc.number}</span><span className="text-gray-600">{DOC_KINDS[kind].one}</span><span className="text-xs text-gray-500">{fmtDate(doc.createdAt)}</span><span className={'ml-auto px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize ' + (DOC_STATUS[doc.status] || DOC_STATUS.draft)}>{doc.status}</span><span className="font-semibold text-gray-800">{fmtMoney(calcDoc(doc).total)}</span></button>)}</div>;
+}
+
+function LeadRecords({ lead, canEdit }) {
+  const { entities, entityItems, setEntityItems, setLeads, roles, currentUser, setModalContent, toast } = useApp();
+  const [pickFor, setPickFor] = useState(null); const [search, setSearch] = useState('');
+  const author = currentUser?.name || 'System', active = activeEntities(entities);
   const linked = entityItems.filter(r => r.leadId === lead.id && canUserAccessLead(r, currentUser, roles, 'view'));
-  const setFiles = files => { const next = leads.map(l => l.id === lead.id ? { ...l, files, updatedAt: Date.now() } : l); if (!demoHasRoom(next, 'leads')) return toast('The demo storage in this browser is full. Remove some files first.', 'error'); setLeads(next); };
-  return <div id="lead-extras" className="mt-4 pt-4 border-t border-gray-100 space-y-4">
-    {canEdit ? <FieldInput field={FILES_FIELD} value={lead.files} onChange={setFiles} /> : lead.files?.length > 0 && <FieldValue field={FILES_FIELD} value={lead.files} />}
-    <div><div className="text-xs font-medium text-gray-500 mb-2">Linked records</div><div className="flex flex-wrap gap-2">
-      {linked.map(r => { const e = entities.find(x => x.id === r.entityId); return e && <button key={r.id} onClick={() => setModalContent(<ItemDetail id={r.id} />)} className="border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-700 hover:bg-gray-50"><i className={'fa-solid mr-1.5 ' + e.icon}></i>{r.title} <b>{fmtMoney(itemValue(r))}</b></button>; })}
-      {canEdit && activeEntities(entities).map(e => <button key={e.id} onClick={() => setModalContent(<ItemForm entity={e} initial={{ leadId: lead.id }} keepOpen />)} className="border border-dashed border-gray-300 rounded-lg px-3 py-2 text-xs text-brand-500 font-medium">+ {e.single}</button>)}
-    </div></div>
+  const link = (row, on) => {
+    const e = entities.find(x => x.id === row.entityId), label = `${e.single} #${row.no} (${row.title})`;
+    setEntityItems(prev => prev.map(r => r.id === row.id ? { ...r, leadId: on ? lead.id : '', updatedAt: Date.now(), activities: [...(r.activities || []), act('note', `${on ? 'Attached to' : 'Removed from'} lead ${lead.name}`, author)] } : r));
+    setLeads(prev => prev.map(l => l.id === lead.id ? { ...l, updatedAt: Date.now(), activities: [...(l.activities || []), act('note', `${label} ${on ? 'attached' : 'removed'}`, author)] } : l));
+    toast(`${label} ${on ? 'attached' : 'removed from this lead'}`, on ? 'success' : 'info');
+  };
+  const entity = active.find(e => e.id === pickFor), q = search.trim().toLowerCase();
+  const free = entity ? itemsOf(entityItems, entity.id).filter(r => !r.leadId && canUserAccessLead(r, currentUser, roles, 'edit') && (!q || `${r.title} #${r.no} ${Object.values(r.custom || {}).filter(v => typeof v === 'string').join(' ')}`.toLowerCase().includes(q))).sort((a, b) => b.createdAt - a.createdAt) : [];
+  return <div className="space-y-4">
+    {active.map(e => { const rows = linked.filter(r => r.entityId === e.id); return <div key={e.id} data-lead-entity={e.name}>
+      <div className="flex flex-wrap items-center gap-2 mb-1"><span className="text-sm font-semibold text-gray-800"><i className={'fa-solid mr-2 text-gray-500 ' + e.icon}></i>{e.name}</span>{rows.length > 0 && <span className="text-xs text-gray-600">{fmtMoney(rows.reduce((t, r) => t + itemValue(r), 0))}</span>}
+        {canEdit && <span className="ml-auto flex gap-1.5"><button onClick={() => setModalContent(<ItemForm entity={e} initial={{ leadId: lead.id }} keepOpen />)} className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-brand-500 hover:bg-gray-50">Add new</button><button onClick={() => { setPickFor(pickFor === e.id ? null : e.id); setSearch(''); }} className="border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Attach existing</button></span>}</div>
+      {rows.map(r => <div key={r.id} className="flex items-center gap-2 py-1.5 text-sm"><button onClick={() => setModalContent(<ItemDetail id={r.id} />)} className="text-brand-500 text-left">{r.title}</button><span className="text-xs text-gray-500">{e.hasStages ? stagesOf(e).find(s => s.id === r.stage)?.label : ''}</span><span className="ml-auto font-semibold text-gray-800">{fmtMoney(itemValue(r))}</span>{canUserAccessLead(r, currentUser, roles, 'edit') && canEdit && <button onClick={() => link(r, false)} title="Remove from this lead" aria-label={`Remove ${r.title} from this lead`} className="w-8 h-8 text-gray-400 hover:text-red-500"><i className="fa-solid fa-link-slash text-xs"></i></button>}</div>)}
+      {!rows.length && pickFor !== e.id && <p className="text-xs text-gray-500">None attached.</p>}
+      {pickFor === e.id && <div data-attach className="border border-brand-200 bg-gray-50 rounded-xl p-3 mt-2"><input autoFocus value={search} onChange={x => setSearch(x.target.value)} placeholder={`Search ${e.name.toLowerCase()} not attached to any lead`} className={CELL} />
+        <div className="max-h-44 overflow-y-auto mt-2">{free.slice(0, 50).map(r => <button key={r.id} data-attach-row={r.title} onClick={() => link(r, true)} className="w-full flex justify-between gap-3 px-2 py-2 text-sm text-left text-gray-800 rounded-lg hover:bg-gray-100"><span>#{r.no} {r.title}</span><span className="font-semibold">{fmtMoney(itemValue(r))}</span></button>)}{!free.length && <p className="text-xs text-gray-500 px-2 py-2">Nothing found. Records attached to another lead are not shown.</p>}</div></div>}
+    </div>; })}
   </div>;
+}
+
+function LeadFiles({ lead, canEdit }) {
+  const { leads, setLeads, toast } = useApp();
+  const setFiles = files => { const next = leads.map(l => l.id === lead.id ? { ...l, files, updatedAt: Date.now() } : l); if (!demoHasRoom(next, 'leads')) return toast('The demo storage in this browser is full. Remove some files first.', 'error'); setLeads(next); };
+  return canEdit ? <FieldInput field={FILES_FIELD} value={lead.files} onChange={setFiles} /> : <FieldValue field={FILES_FIELD} value={lead.files} />;
 }
 
 // ---- Side menu with drag and drop. Each user has their own order. ----
