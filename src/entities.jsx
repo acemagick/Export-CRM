@@ -111,14 +111,45 @@ const StageTag = ({ stage }) => stage ? <span className="px-2.5 py-1 rounded-ful
 
 // ---- One record: form ----
 function ItemForm({ entity, initial, keepOpen }) {
-  const { customFields, users, leads, roles, currentUser, setModalContent, toast } = useApp();
+  const { customFields, users, leads, roles, currentUser, setModalContent, toast, products, companyProfile } = useApp();
   const { save } = useEntityItems();
   const fields = fieldsOf(customFields, entity.id);
   const [form, setForm] = useState(() => ({ entityId: entity.id, title: '', amount: '', items: [], gstType: 'intra', stage: entity.pipelines[0].stages[0].id, assignedTo: currentUser?.id || '', leadId: '', files: [], custom: {}, ...initial }));
   const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
   const lines = entity.hasItems && validItems(form.items).length > 0;
+  const scans = entity.id === 'purchases';
+  const [scan, setScan] = useState(null); // { busy } while reading, then { bill, kept } or { error }
+  const ourGstin = String(companyProfile?.gstin || '').toUpperCase().trim();
+  // Fills what is still empty. With `all`, also replaces what is already filled.
+  const useBill = (bill, all) => {
+    const own = (name, i) => fields.find(f => f.id === 'f_purchases_' + i) || fields.find(f => sameText(f.name, name));
+    const kept = [];
+    setForm(prev => {
+      const custom = { ...prev.custom }, next = { ...prev, custom };
+      [['Supplier', 0, bill.supplier], ['Supplier GSTIN', 1, bill.gstin], ['Bill number', 2, bill.billNo], ['Bill date', 3, bill.date]].forEach(([name, i, v]) => { const f = own(name, i); if (f && v && (all || isBlank(custom[f.id]))) custom[f.id] = v; });
+      if (!prev.title.trim() && bill.supplier) next.title = `${bill.supplier}${bill.billNo ? ' ' + bill.billNo : ''}`.slice(0, 80);
+      if (bill.items.length && (all || !validItems(prev.items).length)) {
+        const key = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        next.items = bill.items.map(i => { const p = products.find(x => key(x.name) === key(i.desc)); return { ...i, ...(p ? { productId: p.id, desc: p.name, hsn: i.hsn || p.hsn } : {}) }; });
+        next.gstType = bill.gstType; next.roundOff = 0;
+        const gap = round2(bill.total - calcDoc(next).total); if (bill.total && Math.abs(gap) <= 1) next.roundOff = gap;
+      }
+      if (bill.total && (all || isBlank(prev.billTotal))) next.billTotal = bill.total;
+      return next;
+    });
+    if (validItems(form.items).length || fields.some(f => !isBlank(form.custom[f.id]))) kept.push(1);
+    setScan({ bill, kept: !all && kept.length > 0 });
+  };
+  const readBill = async files => {
+    const good = files.filter(canScan); if (!scans || !good.length) return;
+    setScan({ busy: 'Opening the bill...' });
+    try { useBill(await scanBill(good, ourGstin, busy => setScan({ busy }))); }
+    catch (e) { console.warn(e); setScan({ error: /password|could not be opened/i.test(e.message || '') ? e.message : 'The bill could not be read. Check your internet and try again, or type the values.' }); }
+  };
   const close = () => setModalContent(form.id ? <ItemDetail id={form.id} /> : null);
+  const sumNow = lines ? itemValue(form) : 0, mismatch = lines && Number(form.billTotal) > 0 && Math.abs(sumNow - Number(form.billTotal)) > 0.01;
   const submit = () => {
+    if (scan?.busy) return toast('Please wait, the bill is still being read', 'error');
     if (!lines && form.amount !== '' && !(Number(form.amount) >= 0)) return toast('Amount must be 0 or more', 'error');
     if (validItems(form.items).some(i => !(Number(i.qty) > 0))) return toast('Quantity must be more than 0', 'error');
     const wrong = checkCustom(fields, form.custom); if (wrong) return toast(wrong, 'error');
@@ -128,17 +159,31 @@ function ItemForm({ entity, initial, keepOpen }) {
   const Box = (label, el) => <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">{label}</span>{el}</label>;
   return <div className="p-6" data-item-form>
     <div className="flex items-center justify-between mb-5"><h2 className="text-lg font-bold text-gray-800">{form.id ? `Edit ${entity.single} #${form.no}` : `New ${entity.single}`}</h2><button onClick={close} aria-label="Close" className="w-9 h-9 text-gray-500 hover:text-gray-700"><i className="fa-solid fa-xmark text-lg"></i></button></div>
+    {scans && <div data-scan className="border border-brand-200 bg-gray-50 rounded-xl p-4 mb-5">
+      <div className="flex flex-wrap items-center gap-3"><div className="flex-1 min-w-[200px]"><div className="text-sm font-semibold text-gray-800">Fill from the bill</div><div className="text-xs text-gray-600">Choose a PDF or a clear photo. The values are filled in below for you to check.</div></div>
+        {!scan?.busy && (form.files || []).some(canScan) && <button type="button" onClick={() => readBill(form.files)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Read saved bill</button>}</div>
+      {scan?.busy && <p role="status" className="text-sm text-brand-600 mt-3"><i className="fa-solid fa-spinner fa-spin mr-2"></i>{scan.busy}</p>}
+      {scan?.error && <p role="alert" className="text-sm text-red-600 mt-3">{scan.error}</p>}
+      {scan?.bill && <div data-scan-result className="mt-3 text-sm space-y-1">
+        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{!lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
+        {scan.bill.problems.map((x, i) => <p key={i} className="text-gray-700">• {x}</p>)}
+        {scan.kept && <button type="button" onClick={() => useBill(scan.bill, true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium mt-1">Replace my values with the bill's values</button>}
+      </div>}
+    </div>}
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {scans && <FieldInput field={{ ...FILES_FIELD, name: 'Bill (PDF or photo)' }} value={form.files} onChange={v => set('files', v)} onPicked={readBill} />}
       {Box('Title', <input value={form.title} onChange={e => set('title', e.target.value)} placeholder={`Leave empty for "${entity.single} #..."`} className={FIELD} />)}
       {Box(lines ? 'Amount ₹ (added up from the products)' : 'Amount ₹', <input type="number" min="0" step="any" disabled={lines} value={lines ? itemValue(form) : form.amount} onChange={e => set('amount', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD + ' disabled:opacity-60'} />)}
       {entity.hasStages && !form.id && Box('Stage', <select value={form.stage} onChange={e => set('stage', e.target.value)} className={FIELD}>{entity.pipelines.map(p => <optgroup key={p.id} label={p.name}>{p.stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>)}</select>)}
       {Box('Responsible person', <select value={form.assignedTo || ''} onChange={e => set('assignedTo', e.target.value)} className={FIELD}><option value="">-- Select --</option>{users.filter(u => u.status !== 'removed').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select>)}
       {Box('Lead (optional)', <select value={form.leadId || ''} onChange={e => set('leadId', e.target.value)} className={FIELD}><option value="">-- None --</option>{leads.filter(l => l.id === form.leadId || canUserAccessLead(l, currentUser, roles, 'view')).map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select>)}
       {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
-      <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />
+      {scans && Box('Total printed on the bill ₹', <input type="number" min="0" step="any" value={form.billTotal ?? ''} onChange={e => set('billTotal', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />)}
+      {scans && lines && Box('Round off ₹', <input type="number" step="any" value={form.roundOff ?? ''} onChange={e => set('roundOff', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />)}
+      {!scans && <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />}
     </div>
     {entity.hasItems && <div className="mt-5"><div className="flex flex-wrap items-center justify-between gap-2 mb-2"><span className="text-xs font-semibold text-gray-600">Products and charges</span><label className="flex items-center gap-2 text-xs text-gray-500">GST type<select value={form.gstType} onChange={e => set('gstType', e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
-      <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><Totals doc={{ ...form, items: validItems(form.items) }} /></div>}</div>}
+      <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
     <div className="flex gap-3 mt-6"><button onClick={submit} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">Save</button><button onClick={close} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
   </div>;
 }

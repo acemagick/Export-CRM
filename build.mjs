@@ -1,5 +1,5 @@
 // Builds one self-contained file: dist/index.html
-import { readFileSync as rd, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync as rd, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { transformSync } from 'esbuild';
 
@@ -10,7 +10,7 @@ rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 
 // The files share one scope, so order matters: app.jsx starts the app and goes last.
-const source = ['src/config.js', 'src/localdb.js', 'src/sync.js', 'src/login.jsx', 'src/customfields.jsx', 'src/products.jsx', 'src/documents.jsx', 'src/entities.jsx', 'src/app.jsx'].map(text).join('\n');
+const source = ['src/config.js', 'src/localdb.js', 'src/sync.js', 'src/login.jsx', 'src/customfields.jsx', 'src/billparser.js', 'src/scan.jsx', 'src/products.jsx', 'src/documents.jsx', 'src/entities.jsx', 'src/app.jsx'].map(text).join('\n');
 const app = transformSync(source, { loader: 'jsx', jsx: 'transform', target: 'es2020', charset: 'utf8' }).code;
 
 execFileSync(process.execPath, [nm + 'tailwindcss/lib/cli.js', '-c', 'tailwind.config.cjs', '-i', 'src/tailwind.css', '-o', 'dist/tw.css', '--minify'], { stdio: 'ignore' });
@@ -34,6 +34,10 @@ const html = `<!DOCTYPE html>
 <script>(function(){try{var v=localStorage.getItem((/[?&]demo/.test(location.search)?'exportcrm_':'xcrmlive_')+'darkMode');document.documentElement.setAttribute('data-theme',v&&JSON.parse(v)?'dark':'light');}catch(e){}})();</script>
 </head><body><div id="root"></div>
 ${libs.map(script).join('')}${script(`(()=>{${app}\n})();`)}</body></html>`;
+// The bill reader is loaded only when somebody reads a bill.
+[['pdfjs-dist/legacy/build/pdf.min.mjs', ''], ['pdfjs-dist/legacy/build/pdf.worker.min.mjs', ''], ['tesseract.js/dist/tesseract.min.js', ''], ['tesseract.js/dist/worker.min.js', ''],
+  ['tesseract.js-core/tesseract-core-lstm.wasm.js', 'core/'], ['tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'core/'], ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'lang/']]
+  .forEach(([from, to]) => { mkdirSync('dist/scan/' + to, { recursive: true }); copyFileSync(nm + from, 'dist/scan/' + to + from.split('/').pop()); });
 writeFileSync('dist/index.html', html);
 rmSync('dist/tw.css'); // already inside index.html
 writeFileSync('dist/_headers', '/*\n  X-Robots-Tag: noindex\n  X-Content-Type-Options: nosniff\n'); // keep the demo out of search engines

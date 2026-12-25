@@ -53,17 +53,18 @@ async function readSmallFile(file) {
     const img = new Image();
     img.src = await asUrl(file);
     await img.decode();
-    const k = Math.min(1, 900 / Math.max(img.width, img.height));
+    const k = Math.min(1, 1400 / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-    return { name: file.name.replace(/\.\w+$/, '') + '.jpg', image: true, data: c.toDataURL('image/jpeg', 0.8) };
+    return { name: file.name.replace(/\.\w+$/, '') + '.jpg', image: true, data: smallJpeg(c) };
   }
+  if (/\.pdf$/i.test(file.name) && file.size > MAX_FILE_KB * 1024) { try { return await pdfAsPhotos(file); } catch (e) { console.warn(e); } }
   if (file.size > MAX_FILE_KB * 1024) throw new Error(`${file.name} is too big. The limit is ${MAX_FILE_KB} KB.`);
   return { name: file.name, image: false, data: await asUrl(file) };
 }
 
-function FieldInput({ field, value, onChange }) {
+function FieldInput({ field, value, onChange, onPicked }) {
   const { toast } = useApp();
   const [busy, setBusy] = useState(false);
   const label = <span className="text-xs font-medium text-gray-500 mb-1 block">{field.name}{field.required ? ' *' : ''}</span>;
@@ -83,14 +84,14 @@ function FieldInput({ field, value, onChange }) {
         const picked = [...e.target.files]; e.target.value = '';
         if (files.length + picked.length > max) return toast(`You can add up to ${max} files here`, 'error');
         setBusy(true);
-        try { const done = []; for (const f of picked) done.push(await readSmallFile(f)); onChange([...files, ...done]); }
+        try { const done = []; for (const f of picked) done.push(...[].concat(await readSmallFile(f))); onChange([...files, ...done].slice(0, Math.max(max, files.length + done.length))); if (onPicked) onPicked(picked); }
         catch (err) { toast(err.message && /too big/.test(err.message) ? err.message : 'This file could not be read', 'error'); }
         setBusy(false);
       };
       return <div className="md:col-span-2">{label}<div className="flex flex-wrap items-center gap-2">
         {files.map((f, i) => <span key={i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700">{f.image && <img src={f.data} alt="" className="w-8 h-8 object-cover rounded" />}{f.name}<button type="button" aria-label={'Remove ' + f.name} onClick={() => onChange(files.filter((_, n) => n !== i))} className="text-gray-400 hover:text-red-500"><i className="fa-solid fa-xmark"></i></button></span>)}
         <label className="cursor-pointer border border-gray-200 rounded-lg px-3 py-2 text-xs font-medium text-brand-500 hover:bg-gray-50">{busy ? 'Reading...' : 'Choose file'}<input type="file" multiple onChange={add} className="hidden" /></label>
-        <span className="text-[11px] text-gray-500">Up to {max} files, {MAX_FILE_KB} KB each. Photos are made smaller.</span>
+        <span className="text-[11px] text-gray-500">Up to {max} files, {MAX_FILE_KB} KB each. Photos and large PDFs are made smaller.</span>
       </div></div>;
     }
     default: return txt('text');

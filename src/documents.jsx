@@ -31,7 +31,8 @@ function calcDoc(doc) {
   });
   subtotal = round2(subtotal);
   const taxTotal = round2(taxLines.reduce((s, t) => s + t.amount, 0));
-  return { subtotal, taxLines, taxTotal, total: round2(subtotal + taxTotal) };
+  const roundOff = round2(Number(doc.roundOff) || 0); // used for purchases, to match the printed bill
+  return { subtotal, taxLines, taxTotal, roundOff, total: round2(subtotal + taxTotal + roundOff) };
 }
 
 const validItems = items => (items || []).filter(i => (i.desc || '').trim());
@@ -159,6 +160,7 @@ function Totals({ doc }) {
   return <div className="text-sm space-y-1 ml-auto max-w-xs w-full">
     <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{fmtMoney(c.subtotal)}</span></div>
     {c.taxLines.map((t, i) => <div key={i} className="flex justify-between text-gray-600"><span>{t.label}</span><span>{fmtMoney(t.amount)}</span></div>)}
+    {c.roundOff !== 0 && <div className="flex justify-between text-gray-600"><span>Round off</span><span>{fmtMoney(c.roundOff)}</span></div>}
     <div className="flex justify-between text-base font-bold text-gray-800 border-t border-gray-200 pt-2"><span>Total</span><span>{fmtMoney(c.total)}</span></div>
   </div>;
 }

@@ -5,14 +5,17 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/module1.mjs && node test/products.mjs && node test/entities.mjs && node test/full.mjs"
+    "test": "node test/module1.mjs && node test/products.mjs && node test/entities.mjs && node test/full.mjs && node test/scan.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fortawesome/fontawesome-free": "^6.5.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "esbuild": "^0.28.2",
+    "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "tailwindcss": "^3.4.19"
+    "tailwindcss": "^3.4.19",
+    "tesseract.js": "^6.0.1"
   }
 }

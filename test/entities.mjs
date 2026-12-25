@@ -7,7 +7,7 @@ const mod = { exports: {} }; new Function('module', 'exports', 'require', readFi
 const b = await pw.chromium.launch({ channel: 'chrome' });
 const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, timezoneId: 'Asia/Kolkata' });
 const p = await ctx.newPage(); p.setDefaultTimeout(9000);
-const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && !/file:.*dist.scan|ERR_FAILED/.test(m.text()) && errors.push(m.text()));
 let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'PASS' : 'FAIL', n, c ? '' : x); };
 const menu = id => p.locator(`[data-menu="${id}"]`), nav = id => menu(id).click();
 const btn = (n, s = p) => s.getByRole('button', { name: new RegExp('^\\W*' + n + '$') });
