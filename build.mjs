@@ -1,11 +1,12 @@
 // Builds one self-contained file: dist/index.html
-import { readFileSync as rd, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync as rd, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { transformSync } from 'esbuild';
 
 const text = p => rd(p, 'utf8');
 const b64 = p => rd(p).toString('base64');
 const nm = 'node_modules/';
+rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 
 // The files share one scope, so order matters: app.jsx starts the app and goes last.
@@ -34,4 +35,6 @@ const html = `<!DOCTYPE html>
 </head><body><div id="root"></div>
 ${libs.map(script).join('')}${script(`(()=>{${app}\n})();`)}</body></html>`;
 writeFileSync('dist/index.html', html);
+rmSync('dist/tw.css'); // already inside index.html
+writeFileSync('dist/_headers', '/*\n  X-Robots-Tag: noindex\n  X-Content-Type-Options: nosniff\n'); // keep the demo out of search engines
 console.log('dist/index.html', (html.length / 1e6).toFixed(1) + ' MB');

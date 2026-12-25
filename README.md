@@ -6,6 +6,12 @@ Built on a copy of Acemagick CRM. The original CRM repo and its database are not
 - `npm install`, then `npm run build`, then open `dist/index.html`
 - Test: `npm test` (needs Playwright and Chrome)
 
+## Hosting (Cloudflare Workers)
+- Worker name: `export-crm`
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy`
+- Every push to `main` updates the live link once the repo is connected.
+
 ## Files
 - `src/config.js` - database settings. Empty means demo mode (data stays in the browser).
 - `src/localdb.js` - demo-mode database and sample data
