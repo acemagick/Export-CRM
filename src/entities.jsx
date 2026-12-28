@@ -149,11 +149,13 @@ function ItemForm({ entity, initial, keepOpen }) {
   };
   const close = () => setModalContent(form.id ? <ItemDetail id={form.id} /> : null);
   const sumNow = lines ? itemValue(form) : 0, mismatch = lines && Number(form.billTotal) > 0 && Math.abs(sumNow - Number(form.billTotal)) > 0.01;
+  const doubt = scans && lines ? (mismatch ? `The products add up to ${fmtMoney(sumNow)}, but the bill says ${fmtMoney(form.billTotal)}` : scan?.bill && !form.billTotal ? 'The bill total is empty, so nothing could be checked' : '') : '', [sureOf, setSureOf] = useState(''); // a wrong bill is not saved by one quick click
   const submit = () => {
     if (scan?.busy) return toast('Please wait, the bill is still being read', 'error');
     if (!lines && form.amount !== '' && !(Number(form.amount) >= 0)) return toast('Amount must be 0 or more', 'error');
     if (validItems(form.items).some(i => !(Number(i.qty) > 0))) return toast('Quantity must be more than 0', 'error');
     const wrong = checkCustom(fields, form.custom); if (wrong) return toast(wrong, 'error');
+    if (doubt && sureOf !== doubt) { setSureOf(doubt); return toast(`Not saved. ${doubt}. Correct it, or click "Save anyway".`, 'error'); }
     const custom = { ...form.custom }; fields.forEach(f => { if (f.type === 'url' && !isBlank(custom[f.id])) custom[f.id] = safeUrl(custom[f.id]); });
     const row = save({ ...form, custom }); if (row) setModalContent(<ItemDetail id={row.id} />);
   };
@@ -187,7 +189,7 @@ function ItemForm({ entity, initial, keepOpen }) {
     {entity.hasItems && <div className="mt-5"><div className="flex flex-wrap items-center justify-between gap-2 mb-2"><span className="text-xs font-semibold text-gray-600">Products and charges</span><label className="flex items-center gap-2 text-xs text-gray-500">GST type<select value={form.gstType} onChange={e => set('gstType', e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
       <VoiceBar doc={form} buying onChange={p => setForm(prev => ({ ...prev, ...p }))} />
       <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
-    <div className="flex gap-3 mt-6"><button onClick={submit} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">Save</button><button onClick={close} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
+    <div className="flex gap-3 mt-6"><button onClick={submit} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{doubt && sureOf === doubt ? 'Save anyway' : 'Save'}</button><button onClick={close} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
   </div>;
 }
 

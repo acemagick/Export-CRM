@@ -40,7 +40,11 @@ function billGstin(s) {
     const g = part.split('').map((c, i) => i < 2 || (i > 6 && i < 11) ? digit[c] || c : i < 7 || i === 11 ? letter[c] || c : i === 13 ? (c === '2' || c === '7' ? 'Z' : c) : c).join('');
     if (!/^[0-3]\d[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(g)) continue;
     const g0 = g; const check = last => { let sum = 0; for (let i = 0; i < 14; i++) { const p = chars.indexOf(g[i]) * (i % 2 ? 2 : 1); sum += Math.floor(p / 36) + p % 36; } return chars[(36 - sum % 36) % 36] === last; };
-    if (part.split('').filter((c, i) => c !== g[i]).length > 4) continue; if (check(g[14])) return { value: g, sure: true }; const twin = ['2ZQ', '0OQD', '5S', '8B', '1IL7T', '6G', 'UV', 'KX', 'MN', 'EF', 'PR', 'CG'].filter(x => x.includes(g0[14])).join('').split('').find(check); if (twin) return { value: g0.slice(0, 14) + twin, sure: true }; const changed = part.split('').filter((c, i) => c !== g[i]).length; if (changed < 3 && +g.slice(0, 2) < 39 && +g.slice(0, 2) > 0) maybe = maybe || { value: g, sure: false };
+    if (part.split('').filter((c, i) => c !== g[i]).length > 4) continue; if (check(g[14])) return { value: g, sure: true }; const twin = ['2ZQ', '0OQD', '5S', '8B', '1IL7T', '6G', 'UV', 'KX', 'MN', 'EF', 'PR', 'CG'].filter(x => x.includes(g0[14])).join('').split('').find(check); if (twin) return { value: g0.slice(0, 14) + twin, sure: true }; // one letter that is often misread: the check character tells which one it was
+    const swap = { O: 'DQ', D: 'O', Q: 'O', I: 'TJL', V: 'YU', U: 'V', E: 'F', F: 'EP', P: 'FR', R: 'PK', C: 'G', G: 'C', H: 'M', M: 'HN', N: 'M', B: 'R', K: 'X', X: 'K' }, end = c => ['2Z', '0OQD', '5S', '8B', '1IT', '6G'].find(x => x.includes(c)) || c, sumOf = t => { let m = 0; for (let i = 0; i < 14; i++) { const p = chars.indexOf(t[i]) * (i % 2 ? 2 : 1); m += Math.floor(p / 36) + p % 36; } return chars[(36 - m % 36) % 36]; }, found = [];
+    [2, 3, 4, 5, 6, 11].forEach(i => (swap[g0[i]] || '').split('').filter(Boolean).forEach(c => { const t = g0.slice(0, i) + c + g0.slice(i + 1, 14), last = sumOf(t); if (last === g0[14] || end(g0[14]).includes(last)) found.push(t + last); }));
+    if (found.length === 1) { maybe = { value: found[0], sure: false }; continue; }
+    const changed = part.split('').filter((c, i) => c !== g[i]).length; if (changed < 3 && +g.slice(0, 2) < 39 && +g.slice(0, 2) > 0) maybe = maybe || { value: g, sure: false };
   }
   return maybe;
 }
@@ -58,7 +62,7 @@ function billWords(text) {
 
 function billLines(pages) {
   const lines = []; let top = 0;
-  pages.forEach(page => {
+  pages.forEach((page, pageNo) => {
     const words = page.words.flatMap(w => {
       const parts = [...String(w.text).matchAll(/[^\s:|]+|:/g)]; const n = String(w.text).length || 1, step = (w.x1 - w.x0) / n;
       return parts.map(p => ({ text: p[0], sure: w.sure, x0: w.x0 + p.index * step, x1: w.x0 + (p.index + p[0].length) * step, y0: w.y0, y1: w.y1 }));
@@ -73,7 +77,7 @@ function billLines(pages) {
     own.sort((a, b) => a.c - b.c).forEach(l => {
       l.words.sort((a, b) => a.x0 - b.x0); l.words = joinAmounts(l); l.y = l.c + top; l.pageAt = end ? l.c / end : 0; l.text = l.words.map(w => w.text).join(' ').replace(/ :/g, ':');
       l.parts = []; l.words.forEach((w, i) => { const p = l.words[i - 1]; if (!p || w.x0 - p.x1 > 1.8 * l.h) l.parts.push([w]); else l.parts[l.parts.length - 1].push(w); });
-      lines.push(l);
+      l.page = pageNo; l.top = top; lines.push(l);
     });
     top += end + 50;
   });
@@ -135,6 +139,7 @@ function billHeader(lines) {
       best = { score, at: n, end, cols: cols.sort((a, b) => a.x0 - b.x0) };
     }
   });
+  if (best && !best.cols.some(c => c.key === 'amount' || c.key === 'taxable')) { const last = best.cols[best.cols.length - 1]; if (last.key === 'taxamt') last.key = 'amount'; } // "GST" and "Amount" printed close together
   return best;
 }
 
@@ -190,8 +195,29 @@ function solveRow(row, cols) {
   return { desc: row.name.replace(/\bs[gq]{1,3}m{1,3}\b/i, m => /mm/.test(m) ? 'sqmm' : 'sqm'), hsn: hsnTok ? hsnTok.text : '', qty: best.q, unit: row.unit, rate: best.r, amount: best.a, tax, sure: best.sure };
 }
 
+// Many printed bills have bank details and notes on the left of the totals box, on the same rows.
+// The box is found by its labels standing one under the other. What is left of it is set apart: { lines, notes, at }.
+const BILL_BOX = /^(cgst|sgst|utgst|ugst|igst|gross|sub-?total|sub|grand|net|total|taxable|basic|bill|invoice|amount|round(ed|ing)?|r\/?off|r\/o|disc(ount)?|transport\w*|transportation.*|freight|loading|unloading|packing|cartage|hamali|labou?r|tcs|add|less|other|output|final|p&f|insurance|apmc|commission|forwarding|courier|delivery|handling|cess|balance)$/i, BILL_BOX_SURE = /^(cgst|sgst|utgst|ugst|igst|gross|sub-?total|sub|grand|taxable|total|net|bill|invoice|round(ed|ing)?|r\/?off)$/i;
+function billBox(pages, head) {
+  const whole = billLines(pages); if (!head) return { lines: whole, notes: [] };
+  const from = whole[head.end], marks = []; whole.slice(head.end + 1).forEach((l, n) => { const ok = l.words.map(w => w.text.replace(/[^A-Za-z&/-]/g, '')); l.words.forEach((w, i) => { if (!BILL_BOX.test(ok[i]) || !/^[A-Z]/.test(w.text)) return; let b = i; while (b && l.words[b].x0 - l.words[b - 1].x1 < 0.9 * l.h && (BILL_BOX.test(ok[b - 1]) || !ok[b - 1]) && billNumber(l.words[b - 1].text) === null) b--; if (b === i || b === 0 || BILL_BOX.test(ok[b])) marks.push({ x: l.words[b].x0, y: l.y, h: l.h, n, page: l.page, sure: BILL_BOX_SURE.test(ok[i]), left: i > 0 }); }); });
+  let best = null; marks.forEach(m => { const own = marks.filter(k => k.page === m.page && k.x > m.x - 0.4 * m.h && k.x < m.x + 1.1 * m.h), rows = new Set(own.map(k => k.n)).size, sure = new Set(own.filter(k => k.sure).map(k => k.n)).size, score = rows + 2 * sure; if (rows >= 2 && sure >= 2 && (!best || score > best.score)) best = { score, x: Math.min(...own.map(k => k.x)), y: Math.min(...own.map(k => k.y)), end: Math.max(...own.map(k => k.y)), h: m.h, page: m.page }; });
+  if (!best) return { lines: whole, notes: [] };
+  const rows = whole.filter(l => l.page === best.page && l.y > best.y - 1.2 * best.h && l.y > from.y + 0.5 * from.h), cut = best.x - 0.5 * best.h, top = whole.find(l => l.page === best.page).top;
+  if (!rows.some(l => l.words.some(w => (w.x0 + w.x1) / 2 < cut && /[A-Za-z]{2}/.test(w.text)))) return { lines: whole, notes: [] }; // nothing beside it
+  // a last product row that reaches down to the box stays with the products: it has numbers under the columns on both sides
+  const inBox = new Set(rows.filter(l => l.y > best.y - 0.5 * best.h || !l.words.some(w => w.x0 >= cut && billNumber(w.text) !== null) || !l.words.some(w => w.x1 < cut && billNumber(w.text) !== null))), right = [], left = []; inBox.forEach(l => l.words.forEach(w => ((w.x0 + w.x1) / 2 < cut ? left : right).push(w)));
+  const again = (words, box) => billLines([{ words }]).map(l => ({ ...l, y: l.y + top, page: best.page, box })); const box = again(right, true);
+  // a label on two lines: "UNLOADING" above "CHARGES 1,400.00"
+  for (let i = 0; i < box.length - 1; i++) { const a = box[i], b = box[i + 1], first = b.words[0].text.replace(/\W/g, ''), lastWord = a.words[a.words.length - 1].text.replace(/[^\w&]/g, ''); if (a.words.some(w => billNumber(w.text) !== null) || !BILL_BOX.test(a.words[0].text.replace(/[^\w&/-]/g, '')) || b.y - a.y > 2 * Math.max(a.h, b.h) || !b.words.some(w => billNumber(w.text) !== null)) continue; if (/^(charges?|tax|before|off|forwarding|hamali|fees?|expenses)$/i.test(first) || (/^(amount|value|payable)$/i.test(first) && /^(total|net|bill|gross|invoice|grand|taxable|sub)$/i.test(lastWord)) || lastWord === '&') { const words = [...a.words, ...b.words]; box.splice(i, 2, { ...b, words, text: words.map(w => w.text).join(' '), parts: [...a.parts, ...b.parts] }); } }
+  // label in the upper part of its cell, number in the lower part
+  for (let i = 0; i < box.length - 1; i++) { const a = box[i], b = box[i + 1], word = l => l.words.some(w => /[A-Za-z]{2}/.test(w.text)), money = l => l.words.some((w, n) => billNumber(w.text) !== null && !(l.words[n + 1] && l.words[n + 1].text === '%')); if (word(a) && !money(a) && !word(b) && money(b) && b.y - a.y < 2.6 * Math.max(a.h, b.h)) { const words = [...a.words, ...b.words]; box.splice(i, 2, { ...b, words, text: words.map(w => w.text).join(' '), parts: [...a.parts, ...b.parts] }); } }
+  const at = whole.findIndex(l => inBox.has(l)); return { lines: [...whole.slice(0, at), ...box, ...whole.slice(at).filter(l => !inBox.has(l))], notes: again(left, false) };
+}
+const BILL_NOTE = /\b(ifsc|a\/c|bank|branch|cheque|rtgs|neft|whatsapp|jurisdiction|goods (once|sold|leave)|our risk|premises|will be|shall|if payment|within \w+ days|per day|per annum|certify|warranted|declare|subject to|e\s*&\s*o|terms|responsib\w*|interest)\b/i;
+
 function parseBill(pages, ourGstin = '') {
-  const lines = billLines(pages), problems = []; const near = (a, b, d = 1) => Math.abs(a - b) <= d; const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const split = billBox(pages, billHeader(billLines(pages))), lines = split.lines, problems = []; const near = (a, b, d = 1) => Math.abs(a - b) <= d; const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
   const out = { supplier: '', gstin: '', billNo: '', date: '', items: [], gstType: 'intra', total: 0, roundOff: 0, problems };
   if (lines.reduce((n, l) => n + l.words.length, 0) < 8) { problems.push('Almost no text could be read. Try a clearer photo, straight and in good light.'); return out; }
 
@@ -208,10 +234,14 @@ function parseBill(pages, ourGstin = '') {
   const tall = Math.max(0, ...topParts.filter(p => !tailOf.test(p.text)).map(p => p.h)); const first = topParts.find(p => p.h >= tall * 0.9 && !tailOf.test(p.text)), more = first && topParts.find(p => p !== first && Math.abs(p.x - first.x) < 6 * first.h && p.y > first.y && p.y - first.y < 1.7 * first.h && (tailOf.test(p.text) || (Math.abs(p.h - first.h) < 0.12 * first.h && p.h > 1.25 * lines[Math.floor(lines.length / 2)].h))); // a long name can take two lines
   const topName = first ? first.text + (more ? ' ' + more.text : '') : '';
   const signed = lines.filter(l => l.pageAt > 0.4).flatMap(l => l.parts.map(p => p.map(w => w.text).join(' '))).map(t => t.match(/^for\s*:?\s+(.{3,60})$/i)).filter(Boolean).map(m => clean(m[1])).find(t => /\p{L}{3}/u.test(t) && !/\b(any|the|your|goods|queries|terms)\b/i.test(t));
+  const caps = [...lines, ...split.notes].filter(l => l.pageAt > 0.4 || l.box).map(l => l.text.match(/(?:^|\s)(?:for|For|FOR)\s*:?\s+([A-Z][A-Za-z0-9.&'()-]*(?:\s+[A-Z&][A-Za-z0-9.&'()-]*){1,7})\s*$/)).filter(Boolean).map(m => clean(m[1])).find(t => !/\b(RTGS|NEFT|ANY|THE|YOUR|GOODS|QUERIES|TERMS)\b/i.test(t));
   const sold = lines.flatMap(l => l.parts.map(p => p.map(w => w.text).join(' '))).map(t => t.match(/^(?:sold by|seller|supplier)\s*:?\s+(.{3,60})$/i)).filter(Boolean)[0];
   const bare = t => t.toLowerCase().replace(/[^a-z]/g, ''), bareLines = lines.map(l => bare(l.text)); // the seller's name is often on the bill again: at the bank details, the stamp or the signature
   const again = topParts.map(p => ({ text: p.text, n: bare(p.text).length > 6 ? bareLines.filter(b => b.includes(bare(p.text))).length : 0 })).sort((a, b) => b.n - a.n)[0];
-  out.supplier = sold ? clean(sold[1]) : signed && topName && signed.toLowerCase().replace(/\W/g, '').slice(0, 5) !== topName.toLowerCase().replace(/\W/g, '').slice(0, 5) && tall > lines[Math.floor(lines.length / 2)].h * 1.35 ? topName : signed || (again && again.n > 1 ? again.text : topName);
+  // the same name, one of them misread or cut off? Then the signature is the better one
+  const alike = (a, b) => { a = bare(a); b = bare(b); const n = Math.min(a.length, b.length); if (n < 6) return false; for (let len = n; len >= Math.max(6, n * 0.55); len--) for (let i = 0; i + len <= a.length; i++) if (b.includes(a.slice(i, i + len))) return true; return false; };
+  const sign = signed || caps || ''; const twin = sign && topParts.find(p => alike(p.text, sign));
+  out.supplier = twin && !sold ? (bare(topName).includes(bare(sign)) ? topName : bare(twin.text).includes(bare(sign)) ? twin.text : sign) : sold ? clean(sold[1]) : signed && topName && signed.toLowerCase().replace(/\W/g, '').slice(0, 5) !== topName.toLowerCase().replace(/\W/g, '').slice(0, 5) && tall > lines[Math.floor(lines.length / 2)].h * 1.35 ? topName : signed || (again && again.n > 1 ? again.text : topName);
   const upper = lines.filter(l => l.pageAt < 0.6);
   const asNo = ws => { const t = ws[0].text.replace(/^[#:.\-]+|[,;.]+$/g, ''); return /\d/.test(t) && /^[A-Za-z0-9][A-Za-z0-9/\-_.()]{0,24}$/.test(t) && !billDate(ws.map(w => w.text).join(' ')) && !billGstin(t) ? t : ''; };
   out.billNo = billLabel(upper, /^(tax )?(invoice|inv|bill|memo)\.? ?(no|number|num|#)\.?$/, asNo, /way|ack|lading/i) || billLabel(upper, /^(invoice|bill) ?#?$/, asNo, /way|tax/i) || (upper.map(l => l.text.match(/(?:^|\s)#\s?([A-Za-z0-9][A-Za-z0-9/\-]*\d[A-Za-z0-9/\-]*)/)).filter(Boolean).map(m => m[1])[0] || '');
@@ -234,10 +264,11 @@ function parseBill(pages, ourGstin = '') {
     const num = b.words.find(w => billNumber(w.text) !== null), words = [...a.words, ...b.words.filter(w => w !== num), num]; lines.splice(n, 2, { ...b, words, text: words.map(w => w.text).join(' '), parts: [...a.parts, ...b.parts] });
   }
   const lastNum = l => { const v = l.words.filter(w => !/%$/.test(w.text)).map(w => billNumber(w.text)).filter(x => x !== null); return v.length ? v[v.length - 1] : null; };
-  const inWords = Math.max(0, ...lines.map((l, n) => /tax|gst/i.test(l.text) || (n && /tax.*words/i.test(lines[n - 1].text)) || !/rupees|inr|\brs\b|only|words/i.test(l.text) ? 0 : l.parts.map(p => billWords(p.map(w => w.text).join(' '))).concat(billWords(l.text)).reduce((a, b) => Math.max(a, b), 0)));
+  const inWords = Math.max(0, ...lines.concat(split.notes).map((l, n, every) => /tax|gst/i.test(l.text) || (n && /tax.*words/i.test(every[n - 1].text)) || !/rupees|inr|\brs\b|only|words/i.test(l.text) ? 0 : l.parts.map(p => billWords(p.map(w => w.text).join(' '))).concat(billWords(l.text)).reduce((a, b) => Math.max(a, b), 0)));
   lines.slice(head ? head.end + 1 : 0).forEach(l => {
     if (stop) return; const t = l.text.toLowerCase().replace(/\b(rs\.?|inr)(?=\s|$)|₹/g, ' ').replace(/\s+/g, ' ');
     if (/amount\s*(chargeable)?\s*\(?in words|rupees .*only|declaration|terms (&|and) cond|bank (name|details)/.test(t) || (ended && /taxable/.test(t) && /(central|state|cgst|igst|hsn)/.test(t))) { if (items.length && (ended || totals.length)) stop = true; return; }
+    if (BILL_NOTE.test(t) && !(l.box && lastNum(l) !== null && /^\W*(bill|net|grand|total|invoice)/.test(t))) return;
     const grand = /(grand\s*total|net\s*(amount|payable|total)|amount\s*(payable|due)|invoice\s*(total|value|amount)|bill\s*(amount|total)|total\s*(amount|payable|value|due|invoice|bill)|final\s*(amount|total)|^\W*total\b|balance\s*due)/.test(t), notGrand = /(sub\s*-?\s*total|taxable|before|basic\s*(amount|value|total)|gross|total\s*(tax\b|gst|qty|quantity|discount)|tax\s*amount|gst\s*amount)/.test(t);
     const taxHits = [...t.matchAll(/\b(cgst|sgst|utgst|ugst|igst|central tax|state tax|integrated tax)\b/g)];
     if (taxHits.length && !/hsn|gstin/.test(t)) {
@@ -255,7 +286,8 @@ function parseBill(pages, ourGstin = '') {
     if (!ended && above && l.h < 1.6 * above.h && l.words.length < 4 && l.y - above.y < 2.2 * l.h && Math.abs(l.words[0].x0 - (above.nameAt ?? above.x)) < 1.5 * l.h && /[A-Za-z]/.test(l.text) && (noNum(l) || (nextCol && l.words.every(w => w.x1 < nextCol.x0))) && !BILL_CHARGE.test(t)) { above.desc += ' ' + l.words.map(w => w.text).join(' '); above.y = l.y; return; } // the name runs on to the next line
     const row = billRow(l, head.cols), charge = BILL_CHARGE.test(t);
     if (!row) return;
-    if (!ended && row.name && row.nums.some(n => !n.pct)) {
+    if (l.box && !charge) { if (items.length) ended = true; return; }
+    if (!ended && !l.box && row.name && row.nums.some(n => !n.pct)) {
       const it = solveRow(row, head.cols); const few = row.nums.filter(n => !n.pct).length;
       if (it && !(charge && few < 2) && (it.amount > 0) && (few >= 2 || !head.cols.some(c => c.key === 'qty'))) {
         if (items.length > 1 && few < 2 && near(it.amount, items.reduce((s, i) => s + i.amount, 0), 0.02)) { ended = true; return; } items.push({ ...it, h: l.h, y: l.y, x: l.words[0].x0, nameAt: row.at }); return; }
@@ -265,6 +297,20 @@ function parseBill(pages, ourGstin = '') {
     if (!ended && last && l.h < 1.6 * last.h && !row.nums.length && l.y - last.y < 3.2 * l.h && l.words.length < 10 && !charge) { last.desc += ' ' + row.name; last.y = l.y; }
   });
 
+  // Does it add up as labelled? If not, look for the total and the GST among the numbers under the products, whatever the labels say.
+  function billSolve() {
+    const sumOf = l => r2(l.reduce((a, x) => a + x.amount, 0)), taxNow = sumOf(Object.values(taxes)), every = sumOf([...items, ...charges]); if (!items.length || totals.some(v => near(v, every + taxNow + (round || 0)) || (!taxNow && near(v, every)))) return;
+    const lastItem = Math.max(...items.map(i => i.y)), nums = lines.filter(l => l.y > lastItem && !BILL_NOTE.test(l.text)).flatMap(l => l.words.map((w, n) => (/%$/.test(w.text) || (l.words[n + 1] && l.words[n + 1].text === '%') ? null : { v: Math.abs(billNumber(w.text) || 0), cents: /[.,]\d{2}$/.test(w.text) })).filter(x => x && x.v > 0 && x.v < 1e9));
+    const has = (v, d = 0.03) => nums.filter(x => near(x.v, v, d)).length, sure = items.filter(i => i.sure), sets = [[items, charges], [sure, charges], [items, []], [sure, []]].filter(x => x[0].length); let best = null;
+    for (const [its, chs] of sets) for (const taxed of chs.length ? [true, false] : [true]) { const goods = sumOf(its), extra = sumOf(chs), base = r2(goods + (taxed ? extra : 0)); for (const rate of BILL_GST_RATES) {
+      const half = r2(base * rate / 200), full = r2(base * rate / 100), raw = r2(goods + extra + (rate ? full : 0)), hit = nums.concat(inWords ? [{ v: inWords, cents: true }] : []).filter(x => near(x.v, raw, 1)).sort((a, b) => Math.abs(a.v - raw) - Math.abs(b.v - raw))[0]; if (!hit) continue;
+      const halves = rate ? has(half) : 0, one = rate ? has(full) : 0; if (rate && !halves && !one) continue; if (!rate && (has(goods) + (inWords ? 1 : 0) < 2 || taxNow > 0)) continue; const score = Math.min(halves, 2) * 2 + Math.min(one, 1) + (its === items ? 1 : 0) + (chs.length ? 1 : 0) + (near(hit.v, inWords, 0.5) ? 2 : 0); if (!best || score > best.score) best = { score, its, chs, rate, half, full, total: hit.v, intra: halves >= 1 && (halves > 1 || !one) };
+    } }
+    if (!best) return; items.splice(0, items.length, ...best.its); charges.splice(0, charges.length, ...best.chs); Object.keys(taxes).forEach(k => delete taxes[k]);
+    if (best.rate && best.intra) { taxes.c = { type: 'cgst', pct: best.rate / 2, amount: best.half }; taxes.s = { type: 'sgst', pct: best.rate / 2, amount: best.half }; } else if (best.rate) taxes.i = { type: 'igst', pct: best.rate, amount: best.full };
+    totals.splice(0, totals.length, best.total); items.forEach(i => { if (best.rate) i.tax = best.rate; });
+  }
+
   // Put the numbers together and see if they add up
   // CGST and SGST are always the same amount: a half that was missed or cut off is taken from the other one
   const known = inWords ? [inWords] : totals, base0 = r2([...items, ...charges].reduce((s, x) => s + x.amount, 0));
@@ -272,7 +318,8 @@ function parseBill(pages, ourGstin = '') {
     const twinKey = (x.type === 'cgst' ? 'sgst' : 'cgst') + (x.pct ?? '?'), twin = taxes[twinKey]; if (twin && near(twin.amount, x.amount, 0.011)) return;
     const rest = r2(Object.values(taxes).filter(y => y !== x && y !== twin).reduce((s, y) => s + y.amount, 0)); if (known.some(v => near(v, base0 + rest + 2 * x.amount))) taxes[twinKey] = { ...x, type: x.type === 'cgst' ? 'sgst' : 'cgst' };
   });
-  const tax = Object.values(taxes), taxSum = r2(tax.reduce((s, x) => s + x.amount, 0)); const all = [...items, ...charges];
+  billSolve();
+  const tax = Object.values(taxes).filter(x => x.amount > 0), taxSum = r2(tax.reduce((s, x) => s + x.amount, 0)); const all = [...items, ...charges];
   const igst = tax.some(x => x.type === 'igst' && x.amount > 0), cgst = tax.some(x => x.type === 'cgst' && x.amount > 0);
   out.gstType = igst ? 'inter' : cgst ? 'intra' : /^\d{2}/.test(out.gstin) && /^\d{2}/.test(ourGstin) && out.gstin.slice(0, 2) !== ourGstin.slice(0, 2) ? 'inter' : 'intra';
   const sum = list => r2(list.reduce((s, x) => s + x.amount, 0)); const rateOf = x => x.pct === null ? null : x.type === 'igst' ? x.pct : x.pct * 2; const rates = [...new Set(tax.map(rateOf).filter(x => x !== null))];
@@ -295,9 +342,9 @@ function parseBill(pages, ourGstin = '') {
   if (inclusive) problems.push('The prices on this bill include GST. The rates were changed to prices before GST.');
   if (all.some(i => !i.sure)) problems.push('Check quantity and rate of: ' + all.filter(i => !i.sure).map(i => i.desc.slice(0, 30)).join(', ') + '.');
   out.total = total;
-  if (inWords && total && !near(inWords, total)) problems.push(`The total in words on the bill reads as ₹${inWords.toLocaleString('en-IN')}, but the total was read as ₹${total.toLocaleString('en-IN')}. Check it.`);
   const byRate = {}; let whole = 0; out.items.forEach(i => { const v = r2(i.qty * i.rate); whole += v; byRate[i.tax] = (byRate[i.tax] || 0) + v; }); if (out.gstType !== 'none') Object.entries(byRate).forEach(([r, v]) => { whole += v * r / 100; });
   out.fits = total > 0 && out.items.length > 0 && near(whole, total); out.clear = all.every(i => i.sure); // used to choose between two readings of a photo
+  if (!out.fits && inWords && total && !near(inWords, total)) problems.push(`The total in words on the bill reads as ₹${inWords.toLocaleString('en-IN')}, but the total was read as ₹${total.toLocaleString('en-IN')}. Check it.`);
   if (!out.items.length) problems.push('The product rows could not be read. Please add them.');
   if (!out.supplier) problems.push('Supplier name not found.'); if (!out.gstin) problems.push('Supplier GSTIN not found.'); if (!out.billNo) problems.push('Bill number not found.'); if (!out.date) problems.push('Bill date not found.'); if (!total) problems.push('Bill total not found.');
   return out;
