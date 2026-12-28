@@ -21,6 +21,7 @@ function saleLines(doc) {
   const lines = items.map(i => { const net = itemAmount(i); return { item: i, net, gst: none ? 0 : round2(net * itemTax(i, doc) / 100) }; });
   const gap = round2(c.taxTotal - lines.reduce((s, l) => s + l.gst, 0));
   if (gap) { const big = lines.filter(l => l.gst > 0).sort((a, b) => b.net - a.net)[0]; if (big) big.gst = round2(big.gst + gap); }
+  if (c.roundOff && lines.length) { const big = lines.slice().sort((a, b) => b.net - a.net)[0]; big.net = round2(big.net + c.roundOff); }
   return lines;
 }
 

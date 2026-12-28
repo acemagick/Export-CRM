@@ -114,7 +114,7 @@ begin
         v_new := v_new || jsonb_build_object('createdBy', v_me);
         v_prefix := case p_table when 'quotations' then 'Q-' when 'proformas' then 'PI-' else 'INV-' end;
         -- If another person has just used this number, take the next free one.
-        execute format('select case when coalesce($1, '''') = '''' or exists (select 1 from public.%1$I where data->>''number'' = $1) then $2 || lpad((coalesce(max((substring(data->>''number'' from ''(\d{1,9})$''))::int), 0) + 1)::text, greatest(3, length((coalesce(max((substring(data->>''number'' from ''(\d{1,9})$''))::int), 0) + 1)::text)), ''0'') else $1 end from public.%1$I', p_table) into v_no using v_new->>'number', v_prefix;
+        execute format('select case when coalesce($1, '''') = '''' or exists (select 1 from public.%1$I where data->>''number'' = $1) then $2 || lpad((coalesce(max((substring(data->>''number'' from ''(\d{1,9})$''))::int) filter (where coalesce(data->>''fromTally'', '''') <> ''true''), 0) + 1)::text, greatest(3, length((coalesce(max((substring(data->>''number'' from ''(\d{1,9})$''))::int) filter (where coalesce(data->>''fromTally'', '''') <> ''true''), 0) + 1)::text)), ''0'') else $1 end from public.%1$I', p_table) into v_no using v_new->>'number', v_prefix;
         v_new := v_new || jsonb_build_object('number', v_no);
       else
         v_new := v_new || jsonb_build_object('number', v_old->'number', 'createdBy', coalesce(v_old->'createdBy', 'null'));

@@ -1,52 +1,15 @@
 // Quotations, Proforma Invoices (PI) and Invoices.
 // All three share one form, one list, one PDF and one set of calculations.
 
-const round2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const fmtMoney = n => (Number(n) < 0 ? '-₹' : '₹') + Math.abs(Number(n || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const GST_TYPES = { intra: 'Same state (CGST + SGST)', inter: 'Other state (IGST)', none: 'No GST' };
 const blankItem = () => ({ desc: '', hsn: '', qty: 1, unit: 'Nos', rate: 0, tax: 18 });
-
-// Older documents have one tax % for the whole document; newer ones have it per item.
-// `??` matters here: 0% must stay 0%, not turn into 18%.
-const itemTax = (item, doc) => Number(item.tax ?? doc.tax ?? 18);
-// Discount is in percent, for each product, and is taken off before GST.
-const itemDisc = item => Math.min(100, Math.max(0, Number(item.disc) || 0));
-const itemFull = item => round2(Number(item.qty || 0) * Number(item.rate || 0));
-const itemAmount = item => round2(Number(item.qty || 0) * Number(item.rate || 0) * (1 - itemDisc(item) / 100));
-
-function calcDoc(doc) {
-  const type = doc.gstType || 'intra';
-  const byRate = {};
-  let subtotal = 0;
-  (doc.items || []).forEach(item => {
-    const amount = itemAmount(item);
-    subtotal += amount;
-    const rate = type === 'none' ? 0 : itemTax(item, doc);
-    if (rate > 0) byRate[rate] = (byRate[rate] || 0) + amount;
-  });
-  const taxLines = [];
-  Object.keys(byRate).map(Number).sort((a, b) => a - b).forEach(rate => {
-    if (type === 'inter') taxLines.push({ label: `IGST ${rate}%`, amount: round2(byRate[rate] * rate / 100) });
-    else {
-      const half = round2(byRate[rate] * rate / 200);
-      taxLines.push({ label: `CGST ${rate / 2}%`, amount: half }, { label: `SGST ${rate / 2}%`, amount: half });
-    }
-  });
-  subtotal = round2(subtotal);
-  const taxTotal = round2(taxLines.reduce((s, t) => s + t.amount, 0));
-  const roundOff = round2(Number(doc.roundOff) || 0); // used for purchases, to match the printed bill
-  const full = round2((doc.items || []).reduce((s, i) => s + itemFull(i), 0));
-  return { full, discount: round2(full - subtotal), subtotal, taxLines, taxTotal, roundOff, total: round2(subtotal + taxTotal + roundOff) };
-}
-
-const validItems = items => (items || []).filter(i => (i.desc || '').trim());
 const leadValue = lead => validItems(lead.items).length
   ? round2(validItems(lead.items).reduce((s, i) => s + itemAmount(i), 0))
   : (parseInt(String(lead.budget || '0').replace(/[^\d]/g, ''), 10) || 0);
 
 // Highest used number + 1, so a deleted document never causes a repeated number.
 function nextNumber(prefix, docs) {
-  const max = docs.reduce((m, d) => {
+  const max = docs.filter(d => !d.fromTally).reduce((m, d) => {
     const hit = String(d.number || '').match(/(\d+)$/);
     return hit ? Math.max(m, Number(hit[1])) : m;
   }, 0);
@@ -258,7 +221,7 @@ function DocsView({ kind }) {
       <tbody>
         {!rows.length && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-500">{docs.length ? 'Nothing matches this filter.' : `No ${k.one.toLowerCase()} yet. Click "Create", or make one from a lead.`}</td></tr>}
         {rows.map(d => <tr key={d.id} data-doc={d.number} className="border-t border-gray-100">
-          <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">{d.number}{d.sourceNumber && <div className="text-[11px] text-gray-500 font-normal">from {d.sourceNumber}</div>}</td>
+          <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">{d.number}{d.sourceNumber && <div className="text-[11px] text-gray-500 font-normal">from {d.sourceNumber}</div>}{d.fromTally && <div className="text-[11px] text-gray-500 font-normal">from Tally</div>}</td>
           <td className="px-4 py-3 text-gray-700">{d.customerName}{d.customerCompany && <div className="text-[11px] text-gray-500">{d.customerCompany}</div>}</td>
           <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{fmtDate(d.createdAt)}</td>
           <td className="px-4 py-3 font-semibold text-gray-800 whitespace-nowrap">{fmtMoney(calcDoc(d).total)}</td>
@@ -312,7 +275,7 @@ function DocPreview({ kind, docId, leadId }) {
           <tbody>{doc.items.map((it, i) => <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}><td style={td('left')}>{i + 1}</td><td style={{ ...td('left'), fontWeight: 500 }}>{it.desc}{(it.extra || []).map((x, n) => <div key={n} style={{ fontSize: '11px', fontWeight: 400, color: '#475569' }}>{x.label}: {x.text}</div>)}</td><td style={td('left')}>{it.hsn || '-'}</td><td style={{ ...td('right'), whiteSpace: 'nowrap' }}>{it.qty} {it.unit || ''}</td><td style={td('right')}>{fmtMoney(it.rate)}</td>{c.discount > 0 && <td style={td('right')}>{itemDisc(it) ? itemDisc(it) + '%' : '-'}</td>}<td style={td('right')}>{doc.gstType === 'none' ? '-' : itemTax(it, doc) + '%'}</td><td style={{ ...td('right'), fontWeight: 600 }}>{fmtMoney(itemAmount(it))}</td></tr>)}</tbody>
         </table>
         <div className="keep" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '26px' }}><table style={{ fontSize: '13px', borderCollapse: 'collapse', minWidth: '280px' }}><tbody>
-          {[...(c.discount > 0 ? [['Before discount', c.full], ['Discount', -c.discount]] : []), ['Subtotal', c.subtotal], ...c.taxLines.map(t => [t.label, t.amount])].map(([l, a], i) => <tr key={i}><td style={{ padding: '6px 0', color: '#475569' }}>{l}</td><td style={{ padding: '6px 0', textAlign: 'right' }}>{fmtMoney(a)}</td></tr>)}
+          {[...(c.discount > 0 ? [['Before discount', c.full], ['Discount', -c.discount]] : []), ['Subtotal', c.subtotal], ...c.taxLines.map(t => [t.label, t.amount])].concat(c.roundOff ? [['Round off', c.roundOff]] : []).map(([l, a], i) => <tr key={i}><td style={{ padding: '6px 0', color: '#475569' }}>{l}</td><td style={{ padding: '6px 0', textAlign: 'right' }}>{fmtMoney(a)}</td></tr>)}
           <tr style={{ borderTop: '2px solid #0B1120' }}><td style={{ padding: '10px 0', fontWeight: 700, fontSize: '15px' }}>Grand total</td><td data-grand style={{ padding: '10px 0', textAlign: 'right', fontWeight: 800, fontSize: '17px' }}>{fmtMoney(c.total)}</td></tr>
         </tbody></table></div>
         <div className="keep">{doc.notes && <><b style={{ fontSize: '13px' }}>Notes</b><p style={{ ...muted, marginBottom: '14px' }}>{doc.notes}</p></>}{me.bank && <><b style={{ fontSize: '13px' }}>Bank details</b><p style={{ ...muted, marginBottom: '14px' }}>{me.bank}</p></>}{kind === 'proforma' && <p style={muted}>This is a proforma invoice, not a tax invoice.</p>}</div>

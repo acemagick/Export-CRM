@@ -1,5 +1,5 @@
 const {useState,useEffect,useCallback,useMemo,useRef,useContext,createContext}=React;
-const VIEW_TITLES={dashboard:'Dashboard',leads:'Leads Pipeline',pipelines:'Pipelines & Tunnels',whatsapp:'WhatsApp',calls:'Voice Calls',email:'Email',products:'Products',entities:'Custom Entities',quotations:'Quotations',proformas:'Proforma Invoices (PI)',invoices:'Invoices',company:'Company Details',team:'Team Management',org:'Company Structure',roles:'Roles & Permissions',tests: 'QA Test Cases'};
+const VIEW_TITLES={dashboard:'Dashboard',leads:'Leads Pipeline',pipelines:'Pipelines & Tunnels',whatsapp:'WhatsApp',calls:'Voice Calls',email:'Email',products:'Products',entities:'Custom Entities',quotations:'Quotations',proformas:'Proforma Invoices (PI)',invoices:'Invoices',company:'Company Details',integrations:'Integrations',team:'Team Management',org:'Company Structure',roles:'Roles & Permissions',tests: 'QA Test Cases'};
 const ACT_ICONS={whatsapp:'fa-brands fa-whatsapp text-green-500',call:'fa-solid fa-phone text-blue-500',note:'fa-solid fa-sticky-note text-yellow-500',email:'fa-solid fa-envelope text-purple-500',proposal:'fa-solid fa-file-lines text-teal-500',stage:'fa-solid fa-arrow-right text-indigo-500'};
 const ACT_COLORS={whatsapp:'bg-green-100 text-green-600',call:'bg-blue-100 text-blue-600',note:'bg-yellow-100 text-yellow-600',email:'bg-purple-100 text-purple-600',proposal:'bg-teal-100 text-teal-600',stage:'bg-indigo-100 text-indigo-600'};
 const genId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -111,6 +111,7 @@ function Sidebar() {
   if (isAdmin) items.push({ id: 'entities', icon: 'fa-solid fa-sliders', label: 'Manage entities', g: 'Custom Entities' });
   items.push({ id: 'pipelines', icon: 'fa-solid fa-diagram-project', label: 'Pipelines', g: 'Settings' });
   if (isAdmin) items.push({ id: 'company', icon: 'fa-solid fa-building', label: 'Company Details', g: 'Settings' });
+  if (isAdmin) items.push({ id: 'integrations', icon: 'fa-solid fa-plug', label: 'Integrations', g: 'Settings' });
   items.push({ id: 'team', icon: 'fa-solid fa-user-group', label: 'Team', g: 'Settings' });
   items.push({ id: 'org', icon: 'fa-solid fa-sitemap', label: 'Company Structure', g: 'Settings' });
   items.push({ id: 'roles', icon: 'fa-solid fa-shield-halved', label: 'Roles & Permissions', g: 'Settings' });
@@ -289,6 +290,7 @@ function App(){const{loggedIn,navKey,view}=useApp();const loaded=useAllLoaded();
       case 'entities': return <EntitiesView />;
       case 'products': return <ProductsView />;
       case 'company': return <CompanyDetailsView />; 
+      case 'integrations': return <IntegrationsView />;
       case 'invoices': return <DocsView key="i" kind="invoice" />; 
       case 'team': return <TeamView />; 
       case 'org': return <CompanyStructureView />; 
