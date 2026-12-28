@@ -9,3 +9,4 @@
 [data-theme="dark"] .bg-gray-50\/50,[data-theme="dark"] .bg-gray-50\/30{background:transparent!important}
 
 @keyframes voice-pulse{50%{box-shadow:0 0 0 9px rgba(239,68,68,.18)}}.voice-on{animation:voice-pulse 1.4s infinite}@media(prefers-reduced-motion:reduce){.voice-on{animation:none}}
+.report-bar{background:#1a5fdb;border-radius:4px 4px 0 0}.report-bar-side{border-radius:0 4px 4px 0}[data-theme="dark"] .report-bar{background:#5b93f5}
