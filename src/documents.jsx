@@ -2,14 +2,17 @@
 // All three share one form, one list, one PDF and one set of calculations.
 
 const round2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const fmtMoney = n => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtMoney = n => (Number(n) < 0 ? '-₹' : '₹') + Math.abs(Number(n || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const GST_TYPES = { intra: 'Same state (CGST + SGST)', inter: 'Other state (IGST)', none: 'No GST' };
 const blankItem = () => ({ desc: '', hsn: '', qty: 1, unit: 'Nos', rate: 0, tax: 18 });
 
 // Older documents have one tax % for the whole document; newer ones have it per item.
 // `??` matters here: 0% must stay 0%, not turn into 18%.
 const itemTax = (item, doc) => Number(item.tax ?? doc.tax ?? 18);
-const itemAmount = item => round2(Number(item.qty || 0) * Number(item.rate || 0));
+// Discount is in percent, for each product, and is taken off before GST.
+const itemDisc = item => Math.min(100, Math.max(0, Number(item.disc) || 0));
+const itemFull = item => round2(Number(item.qty || 0) * Number(item.rate || 0));
+const itemAmount = item => round2(Number(item.qty || 0) * Number(item.rate || 0) * (1 - itemDisc(item) / 100));
 
 function calcDoc(doc) {
   const type = doc.gstType || 'intra';
@@ -32,7 +35,8 @@ function calcDoc(doc) {
   subtotal = round2(subtotal);
   const taxTotal = round2(taxLines.reduce((s, t) => s + t.amount, 0));
   const roundOff = round2(Number(doc.roundOff) || 0); // used for purchases, to match the printed bill
-  return { subtotal, taxLines, taxTotal, roundOff, total: round2(subtotal + taxTotal + roundOff) };
+  const full = round2((doc.items || []).reduce((s, i) => s + itemFull(i), 0));
+  return { full, discount: round2(full - subtotal), subtotal, taxLines, taxTotal, roundOff, total: round2(subtotal + taxTotal + roundOff) };
 }
 
 const validItems = items => (items || []).filter(i => (i.desc || '').trim());
@@ -147,6 +151,7 @@ function ItemRows({ items, onChange, gstType, buying }) {
         <label>{L({ children: 'Unit' })}<input value={item.unit || ''} onChange={e => set(idx, 'unit', e.target.value)} className={CELL} /></label>
         <label>{L({ children: 'Rate ₹' })}<input type="number" min="0" step="any" value={item.rate} onChange={e => set(idx, 'rate', num(e.target.value))} className={CELL} /></label>
         <label>{L({ children: 'GST %' })}<input type="number" min="0" step="any" disabled={gstType === 'none'} value={gstType === 'none' ? 0 : (item.tax ?? 18)} onChange={e => set(idx, 'tax', num(e.target.value))} className={CELL + ' disabled:opacity-50'} /></label>
+        <label>{L({ children: 'Discount %' })}<input type="number" min="0" max="100" step="any" value={item.disc ?? ''} placeholder="0" onChange={e => set(idx, 'disc', e.target.value === '' ? '' : Math.min(100, Math.max(0, Number(e.target.value))))} className={CELL} /></label>
         <div className="text-right">{L({ children: 'Amount' })}<div className="py-2 text-sm font-semibold text-gray-800 whitespace-nowrap">{fmtMoney(itemAmount(item))}</div></div>
       </div>
       {item.extra?.length > 0 && <div className="text-[11px] text-gray-500 mt-2">Also printed: {item.extra.map(x => `${x.label}: ${x.text}`).join(', ')}</div>}
@@ -158,6 +163,7 @@ function ItemRows({ items, onChange, gstType, buying }) {
 function Totals({ doc }) {
   const c = calcDoc(doc);
   return <div className="text-sm space-y-1 ml-auto max-w-xs w-full">
+    {c.discount > 0 && <><div className="flex justify-between text-gray-600"><span>Before discount</span><span>{fmtMoney(c.full)}</span></div><div data-discount className="flex justify-between text-gray-600"><span>Discount</span><span>{fmtMoney(-c.discount)}</span></div></>}
     <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{fmtMoney(c.subtotal)}</span></div>
     {c.taxLines.map((t, i) => <div key={i} className="flex justify-between text-gray-600"><span>{t.label}</span><span>{fmtMoney(t.amount)}</span></div>)}
     {c.roundOff !== 0 && <div className="flex justify-between text-gray-600"><span>Round off</span><span>{fmtMoney(c.roundOff)}</span></div>}
@@ -167,7 +173,7 @@ function Totals({ doc }) {
 
 function DocForm({ kind, initial, onClose }) {
   const k = DOC_KINDS[kind];
-  const { leads: allLeads, currentUser, roles, toast } = useApp();
+  const { leads: allLeads, currentUser, roles, toast, companyProfile } = useApp();
   const leads = myLeads(allLeads, currentUser, roles);
   const { create, update, customerFromLead } = useDocs();
   const [form, setForm] = useState(() => ({ gstType: 'intra', ...initial, items: initial.items.map(i => ({ ...i, tax: itemTax(i, initial) })) }));
@@ -176,6 +182,12 @@ function DocForm({ kind, initial, onClose }) {
     const lead = leads.find(l => l.id === id);
     if (!lead) return set('leadId', '');
     setForm(prev => ({ ...prev, ...customerFromLead(lead), items: validItems(prev.items).length ? prev.items : (validItems(lead.items).length ? lead.items.map(i => ({ ...i })) : prev.items) }));
+  };
+  const gstFor = () => { const a = String(companyProfile?.gstin || '').slice(0, 2), b = String(form.customerGstin || '').slice(0, 2); return /^\d\d$/.test(a) && /^\d\d$/.test(b) && a !== b ? 'inter' : 'intra'; };
+  const voiceCustomer = said => {
+    const key = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''), hits = leads.filter(l => key(l.name) === key(said) || (l.company && key(l.company) === key(said)));
+    if (hits.length === 1) { pickLead(hits[0].id); return `Customer: ${hits[0].name}${hits[0].company ? ` (${hits[0].company})` : ''}, from your leads`; }
+    const name = said.replace(/(^|\s)\p{L}/gu, c => c.toUpperCase()); setForm(prev => ({ ...prev, leadId: '', customerName: name })); return `Customer name: ${name}`;
   };
   const save = () => {
     if (!(form.customerName || '').trim()) return toast('Customer name is required', 'error');
@@ -196,6 +208,7 @@ function DocForm({ kind, initial, onClose }) {
       {F('Notes (printed on PDF)', 'notes')}
     </div>
     <div className="text-xs font-semibold text-gray-600 mb-2">Products</div>
+    <VoiceBar doc={form} onChange={p => setForm(prev => ({ ...prev, ...p }))} gstFor={gstFor} onSave={save} onCustomer={voiceCustomer} />
     <ItemRows items={form.items} gstType={form.gstType} onChange={items => set('items', items)} />
     <div className="my-5"><Totals doc={form} /></div>
     <div className="flex gap-3"><button onClick={save} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{form.id ? 'Save changes' : 'Create'}</button><button onClick={onClose} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Close</button></div>
@@ -295,11 +308,11 @@ function DocPreview({ kind, docId, leadId }) {
         </div>
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px', marginBottom: '26px' }}><div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>Bill to</div><div style={{ fontSize: '16px', fontWeight: 600 }}>{doc.customerCompany || doc.customerName}</div>{doc.customerCompany && <p style={muted}>{doc.customerName}</p>}{doc.customerAddress && <p style={muted}>{doc.customerAddress}</p>}{doc.customerGstin && <p style={muted}>GSTIN: {doc.customerGstin}</p>}<p style={muted}>{[doc.customerPhone, doc.customerEmail].filter(Boolean).join('  |  ')}</p></div>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', marginBottom: '20px' }}>
-          <thead><tr style={{ background: '#0B1120' }}><th style={th('left')}>#</th><th style={th('left')}>Product</th><th style={th('left')}>HSN/SAC</th><th style={th('right')}>Qty</th><th style={th('right')}>Rate</th><th style={th('right')}>GST</th><th style={th('right')}>Amount</th></tr></thead>
-          <tbody>{doc.items.map((it, i) => <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}><td style={td('left')}>{i + 1}</td><td style={{ ...td('left'), fontWeight: 500 }}>{it.desc}{(it.extra || []).map((x, n) => <div key={n} style={{ fontSize: '11px', fontWeight: 400, color: '#475569' }}>{x.label}: {x.text}</div>)}</td><td style={td('left')}>{it.hsn || '-'}</td><td style={{ ...td('right'), whiteSpace: 'nowrap' }}>{it.qty} {it.unit || ''}</td><td style={td('right')}>{fmtMoney(it.rate)}</td><td style={td('right')}>{doc.gstType === 'none' ? '-' : itemTax(it, doc) + '%'}</td><td style={{ ...td('right'), fontWeight: 600 }}>{fmtMoney(itemAmount(it))}</td></tr>)}</tbody>
+          <thead><tr style={{ background: '#0B1120' }}><th style={th('left')}>#</th><th style={th('left')}>Product</th><th style={th('left')}>HSN/SAC</th><th style={th('right')}>Qty</th><th style={th('right')}>Rate</th>{c.discount > 0 && <th style={th('right')}>Disc.</th>}<th style={th('right')}>GST</th><th style={th('right')}>Amount</th></tr></thead>
+          <tbody>{doc.items.map((it, i) => <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}><td style={td('left')}>{i + 1}</td><td style={{ ...td('left'), fontWeight: 500 }}>{it.desc}{(it.extra || []).map((x, n) => <div key={n} style={{ fontSize: '11px', fontWeight: 400, color: '#475569' }}>{x.label}: {x.text}</div>)}</td><td style={td('left')}>{it.hsn || '-'}</td><td style={{ ...td('right'), whiteSpace: 'nowrap' }}>{it.qty} {it.unit || ''}</td><td style={td('right')}>{fmtMoney(it.rate)}</td>{c.discount > 0 && <td style={td('right')}>{itemDisc(it) ? itemDisc(it) + '%' : '-'}</td>}<td style={td('right')}>{doc.gstType === 'none' ? '-' : itemTax(it, doc) + '%'}</td><td style={{ ...td('right'), fontWeight: 600 }}>{fmtMoney(itemAmount(it))}</td></tr>)}</tbody>
         </table>
         <div className="keep" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '26px' }}><table style={{ fontSize: '13px', borderCollapse: 'collapse', minWidth: '280px' }}><tbody>
-          {[['Subtotal', c.subtotal], ...c.taxLines.map(t => [t.label, t.amount])].map(([l, a], i) => <tr key={i}><td style={{ padding: '6px 0', color: '#475569' }}>{l}</td><td style={{ padding: '6px 0', textAlign: 'right' }}>{fmtMoney(a)}</td></tr>)}
+          {[...(c.discount > 0 ? [['Before discount', c.full], ['Discount', -c.discount]] : []), ['Subtotal', c.subtotal], ...c.taxLines.map(t => [t.label, t.amount])].map(([l, a], i) => <tr key={i}><td style={{ padding: '6px 0', color: '#475569' }}>{l}</td><td style={{ padding: '6px 0', textAlign: 'right' }}>{fmtMoney(a)}</td></tr>)}
           <tr style={{ borderTop: '2px solid #0B1120' }}><td style={{ padding: '10px 0', fontWeight: 700, fontSize: '15px' }}>Grand total</td><td data-grand style={{ padding: '10px 0', textAlign: 'right', fontWeight: 800, fontSize: '17px' }}>{fmtMoney(c.total)}</td></tr>
         </tbody></table></div>
         <div className="keep">{doc.notes && <><b style={{ fontSize: '13px' }}>Notes</b><p style={{ ...muted, marginBottom: '14px' }}>{doc.notes}</p></>}{me.bank && <><b style={{ fontSize: '13px' }}>Bank details</b><p style={{ ...muted, marginBottom: '14px' }}>{me.bank}</p></>}{kind === 'proforma' && <p style={muted}>This is a proforma invoice, not a tax invoice.</p>}</div>
@@ -328,6 +341,7 @@ function LeadProducts({ leadId, canEdit }) {
     <div className="flex flex-wrap gap-1.5 mb-3">{tabs.map(([v, l, n]) => <button key={v} data-lead-tab={v} onClick={() => setTab(v)} className={PILL(tab === v)}>{l}{n > 0 ? ` (${n})` : ''}</button>)}</div>
     {tab === 'docs' ? <LeadDocuments lead={lead} /> : tab === 'records' ? <LeadRecords lead={lead} canEdit={canEdit} /> : tab === 'files' ? <LeadFiles lead={lead} canEdit={canEdit} /> : canEdit ? <>
       <label className="flex items-center gap-2 text-xs text-gray-500 mb-3">GST type<select value={lead.gstType || 'intra'} onChange={e => patch({ gstType: e.target.value })} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <VoiceBar doc={lead} onChange={patch} />
       <ItemRows items={items} gstType={lead.gstType || 'intra'} onChange={next => patch({ items: next })} />
       {items.length > 0 && <Totals doc={lead} />}
     </> : items.map((i, n) => <div key={n} className="flex justify-between text-sm text-gray-700 py-1"><span>{i.desc} x {i.qty}</span><span>{fmtMoney(itemAmount(i))}</span></div>)}

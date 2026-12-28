@@ -36,7 +36,8 @@ function demoSeed() {
     products: wrap([
       { id: 'p1', name: 'Cement 50kg bag', code: 'CEM-50', unit: 'Bag', price: 380, tax: 18 },
       { id: 'p2', name: 'Steel rod 12mm', code: 'STL-12', unit: 'Pcs', price: 640, tax: 18 },
-      { id: 'p3', name: 'Wall paint 20L', code: 'PNT-20', unit: 'Tin', price: 3200, tax: 18 }
+      { id: 'p3', name: 'Wall paint 20L', code: 'PNT-20', unit: 'Tin', price: 3200, tax: 18 },
+      { id: 'p4', name: 'Cement loose', code: '', unit: 'Kg', price: 8, tax: 18 }
     ].map(p => ({ hsn: '', description: '', active: true, custom: {}, createdAt: now, ...p }))),
     custom_fields: wrap(defaultEntities().fields),
     entities: wrap(defaultEntities().entities),
@@ -68,6 +69,8 @@ function demoHasRoom(rows, cache = 'products') {
 function demoUpgrade(db) {
   const fresh = demoSeed();
   if (!db.products) db.products = fresh.products;
+  else if (!db.seedKg) { if (!db.products.some(r => r.id === 'p4')) db.products.push(fresh.products.find(r => r.id === 'p4')); }
+  db.seedKg = true;
   if (!db.entities) { db.entities = fresh.entities; db.entity_items = fresh.entity_items; db.menu_orders = []; db.custom_fields = [...(db.custom_fields || []), ...fresh.custom_fields]; }
   return db;
 }
