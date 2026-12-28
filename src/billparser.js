@@ -181,13 +181,20 @@ function solveRow(row, cols) {
   if (!best) {
     const q = byCol('qty'), r = byCol('rate'), a = byCol('taxable') || byCol('amount') || use[use.length - 1]; const shift = q && r && a && q !== a && r !== a && !q.text.includes('.') && [10, 100].find(k => fits(q.v / k, r.v, a.v));
     const exact = q && r && a && q !== a && r !== a && r.v ? Math.round(a.v / r.v * 100) / 100 : 0;
-    if (exact && !shift && String(exact).startsWith(q.text.replace(/\D.*$/, '')) && fits(exact, r.v, a.v) && Math.abs(exact - q.v) < 1) best = { q: exact, a: a.v, r: r.v, sure: false };
+    const paise = q && a && q !== a && q.v ? Math.round(a.v / q.v * 100) / 100 : 0, lost = r && r !== a && Number.isInteger(r.v) && Math.floor(paise) === r.v && Math.abs(paise * q.v - a.v) < 0.0051; // 172 x 469 90 = 80,822.80
+    if (lost) best = { q: q.v, a: a.v, r: paise, sure: true };
+    else if (exact && !shift && String(exact).startsWith(q.text.replace(/\D.*$/, '')) && fits(exact, r.v, a.v) && Math.abs(exact - q.v) < 1) best = { q: exact, a: a.v, r: r.v, sure: false };
     else if (shift) best = { q: q.v / shift, a: a.v, r: r.v, sure: false };
     else if (a && q && q !== a && q.v) best = { q: q.v, a: a.v, r: a.v / q.v, sure: !r && !cols.some(c => c.key === 'rate') };
     else if (a && r && r !== a && r.v) { const n = a.v / r.v; best = Math.abs(n - Math.round(n)) < 0.01 && n >= 1 ? { q: Math.round(n), a: a.v, r: r.v, sure: false } : { q: 1, a: a.v, r: a.v, sure: false }; }
     else if (a) best = { q: 1, a: a.v, r: a.v, sure: !cols.some(c => c.key === 'qty') && use.length < 2 && !row.nums.some(n => n.col === 'taxamt' || n.unit) };
   }
   if (!best) return null;
+  // 2 x 457 is not 914.28: the paise were lost from the rate (or from the quantity). The amount tells what they were.
+  if (Math.abs(best.q * best.r * (1 - (disc && Math.abs(best.q * best.r * (1 - disc.v / 100) - best.a) < Math.abs(best.q * best.r - best.a) ? disc.v : 0) / 100) - best.a) > 0.011 + best.q * 0.0051) {
+    const rate = Math.round(best.a / best.q * 100) / 100, qty = Math.round(best.a / best.r * 1000) / 1000;
+    if (Math.floor(rate) === best.r && Math.abs(rate * best.q - best.a) <= 0.011 + best.q * 0.0051) best.r = rate; else if (Math.floor(qty) === best.q && Math.abs(qty * best.r - best.a) <= 0.011) { best.q = qty; best.sure = false; } else best.sure = false;
+  }
   const pc = row.nums.filter(n => n !== disc && (n.pct || n.col === 'gst' || n.col === 'half') && BILL_GST_RATES.concat(2.5, 9, 14, 20, 0.05, 0.125, 0.75).includes(n.v));
   let tax = null; const halves = pc.filter(n => n.col === 'half');
   if (halves.length) tax = halves[0].v * 2; else if (pc.length >= 2 && pc[0].v === pc[1].v && cols.some(c => c.key === 'half')) tax = pc[0].v * 2; else if (pc.length) tax = pc[0].v;

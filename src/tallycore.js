@@ -116,7 +116,7 @@ const tallyMark = (kind, id) => `[CRM ${kind}:${id}]`; // stays in the narration
 const money2 = n => (Math.round(n * 100) / 100).toFixed(2);
 const longDate = iso => `${+iso.slice(8)}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+iso.slice(5, 7) - 1]}-${iso.slice(0, 4)}`;
 // One ledger line. In Tally a debit is "Yes" with a minus amount, a credit is "No" with a plain amount.
-const ledgerLine = (list, name, amount, isDebit, more = '', party) => `<${list}.LIST><LEDGERNAME>${tx(name)}</LEDGERNAME><ISDEEMEDPOSITIVE>${isDebit ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE>${party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : ''}<AMOUNT>${money2(isDebit ? -amount : amount)}</AMOUNT>${more}</${list}.LIST>`;
+const ledgerLine = (list, name, amount, isDebit, more = '', party) => amount < 0 ? ledgerLine(list, name, -amount, !isDebit, more, party) : `<${list}.LIST><LEDGERNAME>${tx(name)}</LEDGERNAME><ISDEEMEDPOSITIVE>${isDebit ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE>${party ? '<ISPARTYLEDGER>Yes</ISPARTYLEDGER>' : ''}<AMOUNT>${money2(isDebit ? -amount : amount)}</AMOUNT>${more}</${list}.LIST>`;
 const vchHead = (type, conn, mark, old) => (old?.masterId ? `<VOUCHER DATE="${longDate(old.date)}" TAGNAME="MASTER ID" TAGVALUE="${tx(old.masterId)}" VCHTYPE="${type}" ACTION="Alter">` : `<VOUCHER REMOTEID="crm-${tx(conn)}-${tx(mark)}" VCHTYPE="${type}" ACTION="Create">`);
 
 function tallyVoucher(o, set, names, conn, old) {
@@ -234,7 +234,7 @@ function tallyDone(s, text, f, now = Date.now()) {
   const put = (key, patch, isNew) => { docs[key] = { ...(docs[key] || {}), ...patch, updatedAt: now }; const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)], old = out.docs.find(d => d.id === id && d.kind === kind); if (old) Object.assign(old.data, patch, { updatedAt: now }); else out.docs.push({ kind, id, isNew: !!isNew, data: { ...patch, updatedAt: now } }); };
   const paidStage = purchaseStages(s).find(z => z.type === 'success')?.id, openStage = (purchaseStages(s).find(z => z.id === 'pur_ok') || purchaseStages(s).find(z => !z.type))?.id, note = t => ({ type: 'note', text: t, at: now, author: 'Tally' });
   const markPaid = (key, date, guid) => { const d = docs[key], buy = key.startsWith('purchase:'); if (!d) return; const at = new Date(date + 'T12:00:00+05:30').getTime(); if (!buy && d.status !== 'cancelled' && d.status !== 'paid') put(key, { status: 'paid', paidAt: at }); if (buy && paidStage && purchaseStages(s).find(z => z.id === d.stage)?.type !== 'success') put(key, { stage: paidStage, closedAt: at, activities: [...(d.activities || []), note('Payment found in Tally')] }); keep(key, { pay: { origin: 'tally', guid }, docAt: docs[key].updatedAt, status: 'ok', error: '' }); };
-  const shape = v => { const l = voucherLines(v, set, products); return { items: l.items, gstType: l.gstType, roundOff: l.roundOff }; };
+  const shape = v => { const l = voucherLines(v, set, products); return { items: l.items, gstType: l.gstType, roundOff: l.roundOff, roundMode: '' }; };
   const catOf = name => { const list = expenseField(s, 4, 'Category').options || []; return Object.keys(set.cats || {}).find(k => sameName(set.cats[k], name) && list.includes(k)) || list.find(k => sameName(k, name)) || ''; };
   // A Payment made in Tally: every expense ledger in it is one expense here
   const takeExpenses = v => {

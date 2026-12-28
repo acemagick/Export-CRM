@@ -135,6 +135,16 @@ function Totals({ doc }) {
   </div>;
 }
 
+// Round off: none, up, down or nearest rupee. `bill` is the total printed on a purchase bill.
+function RoundOff({ doc, onChange, bill }) {
+  const [typed, setTyped] = useState(null); // what is being typed, such as "-" or "0."
+  const plain = calcDoc({ ...doc, roundOff: 0, roundMode: '' }).total, now = calcDoc(doc), gap = round2(Number(bill || 0) - plain), mode = doc.roundMode || (now.roundOff ? 'own' : '');
+  const B = (key, label, patch) => <button key={key} type="button" aria-pressed={mode === key} onClick={() => onChange(patch || { roundMode: key, roundOff: 0 })} className={'px-3 py-1.5 rounded-lg text-xs font-medium ' + (mode === key ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-600')}>{label}</button>;
+  return <div data-round className="flex flex-wrap items-center justify-end gap-2 mb-3"><span className="text-xs text-gray-600">Round off</span>{B('', 'None')}{B('up', 'Round up')}{B('down', 'Round down')}{B('near', 'Nearest ₹')}
+    {gap !== 0 && Math.abs(gap) <= 1 && <button type="button" onClick={() => onChange({ roundMode: '', roundOff: gap })} className="px-3 py-1.5 rounded-lg text-xs font-medium border border-brand-200 text-brand-500">Match the bill ({fmtMoney(gap)})</button>}
+    <input type="number" step="any" aria-label="Round off amount" title="Or type the round off, for example 0.40 or -0.40" value={typed ?? (now.roundOff || '')} placeholder="0.00" onClick={e => e.target.select()} onBlur={() => setTyped(null)} onChange={e => { setTyped(e.target.value); onChange({ roundMode: '', roundOff: e.target.value === '' ? 0 : Number(e.target.value) }); }} className="w-20 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-right" /></div>;
+}
+
 function DocForm({ kind, initial, onClose }) {
   const k = DOC_KINDS[kind];
   const { leads: allLeads, currentUser, roles, toast, companyProfile } = useApp();
@@ -174,7 +184,7 @@ function DocForm({ kind, initial, onClose }) {
     <div className="text-xs font-semibold text-gray-600 mb-2">Products</div>
     <VoiceBar doc={form} onChange={p => setForm(prev => ({ ...prev, ...p }))} gstFor={gstFor} onSave={save} onCustomer={voiceCustomer} />
     <ItemRows items={form.items} gstType={form.gstType} onChange={items => set('items', items)} />
-    <div className="my-5"><Totals doc={form} /></div>
+    <div className="my-5"><RoundOff doc={form} onChange={p => setForm(prev => ({ ...prev, ...p }))} /><Totals doc={form} /></div>
     <div className="flex gap-3"><button onClick={save} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{form.id ? 'Save changes' : 'Create'}</button><button onClick={onClose} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Close</button></div>
   </div>;
 }

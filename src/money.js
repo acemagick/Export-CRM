@@ -31,7 +31,9 @@ function calcDoc(doc) {
   });
   subtotal = round2(subtotal);
   const taxTotal = round2(taxLines.reduce((s, t) => s + t.amount, 0));
-  const roundOff = round2(Number(doc.roundOff) || 0); // used for purchases, to match the printed bill
+  // roundMode 'up' / 'down' / 'near' follows the total when products change; without it roundOff is a fixed amount, as printed on a bill
+  const exact = round2(subtotal + taxTotal), whole = { up: Math.ceil(exact - 1e-6), down: Math.floor(exact + 1e-6), near: Math.round(exact) }[doc.roundMode];
+  const roundOff = whole === undefined ? round2(Number(doc.roundOff) || 0) : round2(whole - exact);
   const full = round2((doc.items || []).reduce((s, i) => s + itemFull(i), 0));
   return { full, discount: round2(full - subtotal), subtotal, taxLines, taxTotal, roundOff, total: round2(subtotal + taxTotal + roundOff) };
 }

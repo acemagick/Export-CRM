@@ -131,7 +131,7 @@ function ItemForm({ entity, initial, keepOpen }) {
       if (bill.items.length && (all || !validItems(prev.items).length)) {
         const key = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         next.items = bill.items.map(i => { const p = products.find(x => key(x.name) === key(i.desc)); return { ...i, ...(p ? { productId: p.id, desc: p.name, hsn: i.hsn || p.hsn } : {}) }; });
-        next.gstType = bill.gstType; next.roundOff = 0;
+        next.gstType = bill.gstType; next.roundOff = 0; next.roundMode = '';
         const gap = round2(bill.total - calcDoc(next).total); if (bill.total && Math.abs(gap) <= 1) next.roundOff = gap;
       }
       if (bill.total && (all || isBlank(prev.billTotal))) next.billTotal = bill.total;
@@ -183,12 +183,11 @@ function ItemForm({ entity, initial, keepOpen }) {
       {Box('Lead (optional)', <select value={form.leadId || ''} onChange={e => set('leadId', e.target.value)} className={FIELD}><option value="">-- None --</option>{leads.filter(l => l.id === form.leadId || canUserAccessLead(l, currentUser, roles, 'view')).map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select>)}
       {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
       {scans && Box('Total printed on the bill ₹', <input type="number" min="0" step="any" value={form.billTotal ?? ''} onChange={e => set('billTotal', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />)}
-      {scans && lines && Box('Round off ₹', <input type="number" step="any" value={form.roundOff ?? ''} onChange={e => set('roundOff', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />)}
       {!scans && <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />}
     </div>
     {entity.hasItems && <div className="mt-5"><div className="flex flex-wrap items-center justify-between gap-2 mb-2"><span className="text-xs font-semibold text-gray-600">Products and charges</span><label className="flex items-center gap-2 text-xs text-gray-500">GST type<select value={form.gstType} onChange={e => set('gstType', e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
       <VoiceBar doc={form} buying onChange={p => setForm(prev => ({ ...prev, ...p }))} />
-      <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
+      <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><RoundOff doc={{ ...form, items: validItems(form.items) }} bill={scans ? form.billTotal : 0} onChange={p => setForm(prev => ({ ...prev, ...p }))} /><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
     <div className="flex gap-3 mt-6"><button onClick={submit} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{doubt && sureOf === doubt ? 'Save anyway' : 'Save'}</button><button onClick={close} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
   </div>;
 }
