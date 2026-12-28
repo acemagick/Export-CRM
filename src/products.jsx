@@ -84,6 +84,7 @@ function ProductForm({ initial, onClose }) {
     <h3 className="text-lg font-bold text-gray-800 mb-5">{form.id ? 'Edit product' : 'Add product'}</h3>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {F('Product name *', 'name')}{F('Product code', 'code')}{F('HSN/SAC', 'hsn')}{F('Unit * (Nos, Kg, Bag...)', 'unit')}{F('Selling price ₹ * (before GST)', 'price', 'number')}{F('GST % *', 'tax', 'number')}
+      <label className="block md:col-span-2"><span className="text-xs font-medium text-gray-500 mb-1 block">Other names people say, for the mic (use commas, for example: reti, river sand)</span><input value={form.spoken || ''} onChange={e => set('spoken', e.target.value)} className={FIELD} /></label>
       <label className="block md:col-span-2"><span className="text-xs font-medium text-gray-500 mb-1 block">Description (for your team, not printed)</span><textarea rows={2} value={form.description || ''} onChange={e => set('description', e.target.value)} className={FIELD} /></label>
       {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
     </div>
