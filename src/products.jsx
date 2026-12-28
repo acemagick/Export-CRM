@@ -93,6 +93,30 @@ function ProductForm({ initial, onClose }) {
   </div>;
 }
 
+// Under a typed or scanned item that is not in Products yet: a short form that adds it, without leaving the document.
+// Only an Admin may change the price list. The selling price is never guessed from a purchase.
+function AddToProducts({ item, buying, onLink }) {
+  const { products, setProducts, customFields, currentUser, toast } = useApp(), [form, setForm] = useState(null); const name = String(item.desc || '').trim();
+  if (item.productId || name.length < 2) return null;
+  const same = products.find(p => sameText(p.name, name)), link = 'text-xs text-brand-500 font-medium mt-2 py-1';
+  if (same) return <button data-link-product onClick={() => onLink(same)} className={link}><i className="fa-solid fa-link mr-1"></i>Already in Products. Link it</button>;
+  if (currentUser?.role !== 'Admin' || (buying && isCharge(item))) return null;
+  if (!form) return <button data-add-product onClick={() => setForm({ ...blankProduct(), name, hsn: item.hsn || '', unit: item.unit || 'Nos', tax: item.tax ?? 18, price: buying ? '' : item.rate || '' })} className={link}><i className="fa-solid fa-plus mr-1"></i>Add to Products</button>;
+  const must = fieldsOf(customFields, 'product').filter(f => f.required), set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
+  const save = () => {
+    const wrong = checkProduct(form, products, fieldsOf(customFields, 'product')); if (wrong) return toast(wrong, 'error');
+    const row = { ...form, id: genId(), name: form.name.trim(), unit: form.unit.trim(), price: Number(form.price), tax: Number(form.tax), createdAt: Date.now(), updatedAt: Date.now() }, next = [...products, row];
+    if (!demoHasRoom(next)) return toast('The demo storage in this browser is full. Remove some files first.', 'error');
+    setProducts(next); onLink(row); setForm(null); toast(`${row.name} added to Products`);
+  };
+  const F = (label, key, num) => <label className="block"><span className="text-[10px] text-gray-500 block mb-1">{label}</span><input type={num ? 'number' : 'text'} min={num ? 0 : undefined} step="any" value={form[key] ?? ''} onChange={e => set(key, e.target.value)} className={CELL} /></label>;
+  return <div data-new-product className="mt-3 border border-blue-200 rounded-xl p-3"><p className="text-xs font-semibold text-gray-800 mb-2">New product</p>
+    {F('Product name *', 'name')}<div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2">{F('HSN/SAC', 'hsn')}{F('Unit *', 'unit')}{F('Selling price ₹ *', 'price', true)}{F('GST % *', 'tax', true)}</div>
+    {buying && Number(item.rate) > 0 && <p className="text-[11px] text-gray-600 mt-2">Buying price on this bill: {fmtMoney(item.rate)} / {item.unit || 'Nos'}, before GST</p>}
+    {must.length > 0 && <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">{must.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}</div>}
+    <div className="flex gap-2 mt-3"><button onClick={save} className="bg-brand-500 hover:bg-brand-600 text-white px-4 py-2 rounded-lg text-xs font-medium">Save product</button><button onClick={() => setForm(null)} className="bg-gray-100 text-gray-600 px-4 py-2 rounded-lg text-xs font-medium">Cancel</button></div></div>;
+}
+
 // ---- Excel ----
 function productsToSheet(products, fields) {
   const cols = fields.filter(f => f.type !== 'file');

@@ -44,7 +44,7 @@ const tallyDate = iso => iso.replace(/-/g, '');
 const tallyHash = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33) ^ c; b = (b * 33) ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
 const sameName = (a, b) => String(a).trim().toLowerCase().replace(/\s+/g, ' ') === String(b).trim().toLowerCase().replace(/\s+/g, ' ');
 const unitKey = u => { const k = String(u || 'nos').toLowerCase().replace(/[^a-z]/g, ''); return { kgs: 'kg', kilogram: 'kg', kilograms: 'kg', no: 'nos', number: 'nos', numbers: 'nos', bags: 'bag', mtrs: 'mtr', meter: 'mtr', metre: 'mtr', m: 'mtr', ltrs: 'ltr', litre: 'ltr', liter: 'ltr', l: 'ltr', tons: 'ton', tonne: 'ton', mt: 'ton', pc: 'pcs', piece: 'pcs', pieces: 'pcs', boxes: 'box', tins: 'tin', sheets: 'sheet', sets: 'set', rolls: 'roll' }[k] || k; };
-const isCharge = i => !i.productId && /\b(un-?loading|loading|freight|transport|cartage|packing|forwarding|handling|hamali|coolie|courier|delivery|insurance)\b/i.test(i.desc || '');
+const isCharge = i => !i.productId && /\b(un-?loading|loading|freight|transport|cartage|packing|forwarding|handling|hamali|coolie|courier|delivery|insurance|charges?|cess|apmc|mandi|commission|brokerage)\b/i.test(i.desc || '');
 const purchaseField = (s, n, name) => { const own = (s.fields || []).filter(f => f.entity === 'purchases'); return (own.find(f => f.id === 'f_purchases_' + n) || own.find(f => sameName(f.name, name)) || { id: 'f_purchases_' + n }).id; };
 const purchaseStages = s => (s.entity?.pipelines || []).flatMap(p => p.stages);
 // Expenses: one Payment entry in Tally (expense ledger, paid from cash or bank). s.expense = the Expenses entity.

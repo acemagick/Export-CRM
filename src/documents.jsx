@@ -117,6 +117,7 @@ function ItemRows({ items, onChange, gstType, buying }) {
         <label>{L({ children: 'Discount %' })}<input type="number" min="0" max="100" step="any" value={item.disc ?? ''} placeholder="0" onChange={e => set(idx, 'disc', e.target.value === '' ? '' : Math.min(100, Math.max(0, Number(e.target.value))))} className={CELL} /></label>
         <div className="text-right">{L({ children: 'Amount' })}<div className="py-2 text-sm font-semibold text-gray-800 whitespace-nowrap">{fmtMoney(itemAmount(item))}</div></div>
       </div>
+      <AddToProducts key={item.productId || 'new'} item={item} buying={buying} onLink={p => { const old = String(item.desc).trim(); onChange(items.map(it => (!it.productId && sameText(it.desc, old) ? { ...it, productId: p.id, desc: p.name, hsn: it.hsn || p.hsn || '' } : it))); }} />
       {item.extra?.length > 0 && <div className="text-[11px] text-gray-500 mt-2">Also printed: {item.extra.map(x => `${x.label}: ${x.text}`).join(', ')}</div>}
     </div>)}
     <button onClick={() => onChange([...items, blankItem()])} className="text-xs text-brand-500 font-medium py-1"><i className="fa-solid fa-plus mr-1"></i>Add product</button>
