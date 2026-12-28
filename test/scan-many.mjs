@@ -1,5 +1,5 @@
 // Many random bill styles. Counts: right, wrong but flagged, and wrong without a warning (must be 0).
-// node test/scan-many.mjs [count] [pdf|jpg] [first seed] [show]
+// node test/scan-many.mjs [count] [pdf|jpg|wa]  (wa = small WhatsApp photo of a bent bill with a picture behind the text) [first seed] [show]
 import { createRequire } from 'node:module'; import { readFileSync, existsSync } from 'node:fs'; import http from 'node:http'; import path from 'node:path';
 const require = createRequire(import.meta.url); let pw; try { pw = require('playwright'); } catch { pw = require('/opt/npm-tools/node_modules/playwright'); }
 const N = +(process.argv[2] || 150), KIND = process.argv[3] || 'pdf', FIRST = +(process.argv[4] || 1), SHOW = +(process.argv[5] || 12);
@@ -43,6 +43,16 @@ const b = await pw.chromium.launch({ channel: 'chrome' }), mk = await b.newPage(
 const render = async (html, s) => {
   await mk.setContent(html); let data;
   if (KIND === 'pdf') data = 'data:application/pdf;base64,' + (await mk.pdf({ format: 'A4' })).toString('base64');
+  else if (KIND === 'wa') data = await mk.evaluate(async ([d, s]) => {
+    const i = new Image(); i.src = 'data:image/png;base64,' + d; await i.decode(); let x = s * 911 + 7; const rnd = () => (x = (x * 1103515245 + 12345) % 2147483648) / 2147483648; for (let k = 0; k < 4; k++) rnd();
+    const a = document.createElement('canvas'); a.width = i.width; a.height = i.height; const g = a.getContext('2d'); g.drawImage(i, 0, 0); g.globalCompositeOperation = 'multiply'; // picture behind the text
+    const cx = i.width * (0.3 + 0.4 * rnd()), cy = i.height * (0.25 + 0.3 * rnd()); for (let k = 0; k < 60; k++) { const px = cx + (rnd() - .5) * i.width * .5, py = cy + (rnd() - .5) * i.width * .35, r = 15 + rnd() * 70, v = 150 + rnd() * 80 | 0, q = g.createRadialGradient(px, py, r * .1, px, py, r); q.addColorStop(0, `rgb(${v + 15},${v + 25},${v})`); q.addColorStop(.8, `rgb(${v},${v + 10},${v - 20})`); q.addColorStop(1, '#fff'); g.fillStyle = q; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); }
+    const W = 718, H = 1280, c = document.createElement('canvas'); c.width = W; c.height = H; const o = c.getContext('2d', { willReadFrequently: true }); o.fillStyle = '#7b3a22'; o.fillRect(0, 0, W, H); o.imageSmoothingQuality = 'high';
+    const w = 690, k = w / i.width, h = Math.min(i.height * k, H - 120), top = 60, bend = (rnd() - .5) * 60, tilt = (rnd() - .5) * 50, n = W; // the page bends more at the top than at the bottom
+    const small = document.createElement('canvas'); small.width = w; small.height = i.height * k; const sg = small.getContext('2d'); sg.imageSmoothingQuality = 'high'; sg.drawImage(a, 0, 0, w, i.height * k);
+    const src = sg.getImageData(0, 0, w, small.height), dst = o.getImageData(0, 0, W, H); for (let x = 0; x < w; x++) { const u = x / w - .5, lift = bend * (1 - 4 * u * u) + tilt * u; for (let y = 0; y < H; y++) { const v = y - top, fade = 1 - .8 * Math.min(1, Math.max(0, v / h)), sy = v - lift * fade; if (sy < 0 || sy >= small.height - 1) continue; const y0 = sy | 0, f = sy - y0; for (let q = 0; q < 3; q++) dst.data[(y * W + x + 14) * 4 + q] = (src.data[(y0 * w + x) * 4 + q] * (1 - f) + src.data[((y0 + 1) * w + x) * 4 + q] * f) * (.92 - .15 * x / w); } } o.putImageData(dst, 0, 0);
+    return c.toDataURL('image/jpeg', .8);
+  }, [(await mk.screenshot({ fullPage: true })).toString('base64'), s]);
   else data = await mk.evaluate(async ([d, t]) => { const i = new Image(); i.src = 'data:image/png;base64,' + d; await i.decode(); const c = document.createElement('canvas'); c.width = i.width + 100; c.height = i.height + 100; const g = c.getContext('2d'); g.fillStyle = '#7a7064'; g.fillRect(0, 0, c.width, c.height); g.translate(c.width / 2, c.height / 2); g.rotate(t * Math.PI / 180); g.filter = 'blur(0.7px)'; g.drawImage(i, -i.width / 2, -i.height / 2); g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; const q = g.createLinearGradient(0, 0, c.width, c.height); q.addColorStop(0, 'rgba(60,45,20,.05)'); q.addColorStop(1, 'rgba(30,25,20,.3)'); g.fillStyle = q; g.fillRect(0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .75); }, [(await mk.screenshot({ fullPage: true })).toString('base64'), (s % 7 - 3) * 0.7]);
   return data;
 };
