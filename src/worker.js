@@ -36,7 +36,7 @@ async function done(env, key, req) {
 }
 export default {
   async fetch(req, env) {
-    const path = new URL(req.url).pathname; if (!path.startsWith('/tally/')) return env.ASSETS.fetch(req);
+    const path = new URL(req.url).pathname; if (path === '/ai/bill') return aiBill(req, env); if (path === '/ai/trial') return aiTrial(req, env); if (!path.startsWith('/tally/')) return env.ASSETS.fetch(req);
     if (path === '/tally/hello') return say(200, 'CRM is ready');
     const key = req.headers.get('x-crm-key') || ''; if (req.method !== 'POST') return say(405, 'POST only'); if (key.length < 32) return say(401, 'No key');
     try { if (path === '/tally/next' && new URL(req.url).searchParams.has('check')) { await db(env, 'tally_load', { p_key: key, p_names: false }); return later(1); } // only a test, takes no work

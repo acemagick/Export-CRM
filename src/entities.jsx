@@ -157,6 +157,12 @@ function ItemForm({ entity, initial, keepOpen }) {
     try { useBill(await scanBill(good, ourGstin, busy => setScan({ busy }))); }
     catch (e) { console.warn(e); setScan({ error: /password|could not be opened/i.test(e.message || '') ? e.message : 'The bill could not be read. Check your internet and try again, or type the values.' }); }
   };
+  const pic = (form.files || []).find(f => f.image && f.data), canAsk = scans && pic && !scan?.busy && !scan?.bill?.ai && (scan?.bill ? scan.bill.hand || !scan.bill.fits : !scan && !lines); // printed bills that add up never need it
+  const readHand = async () => {
+    if (DEMO_MODE && !window.__handTest) return toast('In the demo this is switched off. Sign in to the real CRM to read handwriting.', 'error');
+    setPhoto(true); setScan({ busy: 'Reading the handwriting. This can take up to a minute...' });
+    try { useBill(handBill(await (window.__handTest || askHandwriting)(pic.data), ourGstin), true); } catch (e) { console.warn(e); setScan({ error: e.message, again: true }); }
+  };
   const close = () => setModalContent(form.id ? <ItemDetail id={form.id} /> : null);
   const sumNow = lines ? itemValue(form) : 0, mismatch = lines && Number(form.billTotal) > 0 && Math.abs(sumNow - Number(form.billTotal)) > 0.01;
   const doubt = scans && lines ? (mismatch ? `The products add up to ${fmtMoney(sumNow)}, but the bill says ${fmtMoney(form.billTotal)}` : scan?.bill && !form.billTotal ? 'The bill total is empty, so nothing could be checked' : '') : '', [sureOf, setSureOf] = useState(''); // a wrong bill is not saved by one quick click
@@ -178,10 +184,12 @@ function ItemForm({ entity, initial, keepOpen }) {
         {!photo && (form.files || []).some(f => f.image) && <button type="button" onClick={() => setPhoto(true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Show bill photo</button>}</div>
       {scan?.busy && <p role="status" className="text-sm text-brand-600 mt-3"><i className="fa-solid fa-spinner fa-spin mr-2"></i>{scan.busy}</p>}
       {scan?.error && <p role="alert" className="text-sm text-red-600 mt-3">{scan.error}</p>}
+      {(canAsk || (scan?.again && pic)) && <div data-ask-hand className="mt-3 flex flex-wrap items-center gap-3"><button type="button" onClick={readHand} className="bg-brand-500 text-white px-4 py-2 rounded-lg text-xs font-medium"><i className="fa-solid fa-pen-nib mr-2"></i>Read handwriting with AI</button><span className="text-xs text-gray-600 flex-1 min-w-[200px]">For handwritten bills. This sends the photo to Cloudflare AI. It is free up to a daily limit.</span></div>}
       {scan?.bill && <div data-scan-result className="mt-3 text-sm space-y-1">
-        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{scan.bill.hand && !lines ? 'This bill looks handwritten. The reader knows printed letters only, not handwriting.' : !lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
+        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{scan.bill.hand && !lines ? 'This bill looks handwritten. The reader knows printed letters only, not handwriting.' : !lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : scan.bill.ai ? `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Now compare them with the photo.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
         {scan.bill.hand && !lines && <p data-hand className="text-gray-700">{[...fields.filter(f => ['f_purchases_0', 'f_purchases_1', 'f_purchases_2', 'f_purchases_3'].includes(f.id) && !isBlank(form.custom[f.id])).map(f => f.name)].length ? 'The printed part was filled in. ' : ''}Look at the photo, check what is filled in, and type the rest: bill number, date, products and total. If the rate is for 100 kg, divide it by 100: 7500 becomes 75 per kg. The CRM then checks your total.</p>}
-        {scan.bill.photo && !scan.bill.hand && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
+        {scan.bill.ai && <p data-ai-note className="text-gray-700 font-medium">• This was read from handwriting by AI, which can make mistakes. Compare every value with the photo.</p>}
+        {scan.bill.photo && !scan.bill.hand && !scan.bill.ai && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
         {scan.bill.problems.map((x, i) => <p key={i} className="text-gray-700">• {x}</p>)}
         {scan.kept && <button type="button" onClick={() => useBill(scan.bill, true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium mt-1">Replace my values with the bill's values</button>}
       </div>}
