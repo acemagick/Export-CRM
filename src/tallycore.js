@@ -75,7 +75,9 @@ function tallyDoc(kind, d, s) {
   const bill = get(3, 'Bill date'), tax = re => round2(c.taxLines.filter(t => re.test(t.label)).reduce((x, t) => x + t.amount, 0)), paidAt = buy ? d.closedAt || d.updatedAt : d.paidAt || d.updatedAt;
   const o = { kind, id: d.id, number: buy ? get(2, 'Bill number') || `P-${d.no}` : String(d.number || ''), date: buy && /^\d{4}-\d{2}-\d{2}$/.test(bill) ? bill : tallyDay(d.createdAt), party: (buy ? get(0, 'Supplier') : d.customerCompany || d.customerName || '').trim(), gstin: (buy ? get(1, 'Supplier GSTIN') : d.customerGstin || '').toUpperCase().replace(/\s/g, ''), address: buy ? '' : d.customerAddress || '', items, gstType: d.gstType || 'intra', net: c.subtotal, cgst: tax(/^CGST/), sgst: tax(/^SGST/), igst: tax(/^IGST/), round: c.roundOff, total: c.total, billTotal: Number(d.billTotal) || 0, amountOnly: buy && !items.length && Number(d.amount) > 0, paid: buy ? purchaseStages(s).find(x => x.id === d.stage)?.type === 'success' : d.status === 'paid', paidDate: tallyDay(paidAt || Date.now()) };
   if (o.paidDate < o.date) o.paidDate = o.date;
-  o.hash = tallyHash(JSON.stringify([o.number, o.date, o.party, o.gstType, o.total, o.round, items.map(i => [i.desc.trim(), Number(i.qty), i.unit || '', Number(i.rate), itemDisc(i), itemTax(i, d)])]));
+  // A PI is an Optional sale in Tally: it never counts as a sale. The words in the entry say when it must not be made a sale any more.
+  if (kind === 'proforma') Object.assign(o, { paid: false, said: d.status === 'invoiced' ? 'INVOICE ALREADY MADE in CRM, do not make this regular. ' : d.status === 'cancelled' ? 'CANCELLED in CRM. ' : '' });
+  o.hash = tallyHash(JSON.stringify([...(kind === 'proforma' ? ['pi', o.said] : []), o.number, o.date, o.party, o.gstType, o.total, o.round, items.map(i => [i.desc.trim(), Number(i.qty), i.unit || '', Number(i.rate), itemDisc(i), itemTax(i, d)])]));
   return o;
 }
 
@@ -124,7 +126,7 @@ function tallyVoucher(o, set, names, conn, old) {
     const cat = expenseLedger(o.category, set), name = names.ledgers.find(l => sameName(l[0], cat))?.[0] || cat, about = [o.title, o.to && !sameName(o.to, o.title) ? 'paid to ' + o.to : ''].filter(Boolean).join(', ');
     return `${vchHead('Payment', conn, `expense:${o.id}`, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>Payment</VOUCHERTYPENAME><PARTYLEDGERNAME>${tx(name)}</PARTYLEDGERNAME><NARRATION>${tx(`${about || 'Expense'} (${o.number} from CRM) ${tallyMark('expense', o.id)}`)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${ledgerLine('ALLLEDGERENTRIES', name, o.total, true)}${ledgerLine('ALLLEDGERENTRIES', set.bank, o.total, false)}</VOUCHER>`;
   }
-  const buy = o.kind === 'purchase', type = buy ? 'Purchase' : 'Sales', inv = set.items, list = inv ? 'LEDGERENTRIES' : 'ALLLEDGERENTRIES', main = buy ? set.purchase : set.sales, goods = inv ? o.items.filter(i => !(buy && isCharge(i))) : [], fees = buy ? o.items.filter(isCharge) : [];
+  const buy = o.kind === 'purchase', pi = o.kind === 'proforma', type = buy ? 'Purchase' : pi ? names.vtypes?.find(x => sameName(x[0], set.piType || '') && /^sales$/i.test(x[1] || x[0]))?.[0] || 'Sales' : 'Sales', inv = set.items, list = inv ? 'LEDGERENTRIES' : 'ALLLEDGERENTRIES', main = buy ? set.purchase : set.sales, goods = inv ? o.items.filter(i => !(buy && isCharge(i))) : [], fees = buy ? o.items.filter(isCharge) : [];
   const line = (name, amount) => (amount ? ledgerLine(list, name, Math.abs(amount), buy ? amount > 0 : amount < 0) : '');
   const party = ledgerLine(list, o.party, o.total, !buy, `<BILLALLOCATIONS.LIST><NAME>${tx(o.number)}</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>${money2(buy ? o.total : -o.total)}</AMOUNT></BILLALLOCATIONS.LIST>`, true);
   const stock = goods.map(i => {
@@ -132,7 +134,7 @@ function tallyVoucher(o, set, names, conn, old) {
     return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${tx(t[0])}</STOCKITEMNAME><ISDEEMEDPOSITIVE>${pos}</ISDEEMEDPOSITIVE><RATE>${Number(i.rate)}/${tx(t[1])}</RATE>${itemDisc(i) ? tag('DISCOUNT', itemDisc(i)) : ''}<AMOUNT>${sign}</AMOUNT><ACTUALQTY>${qty}</ACTUALQTY><BILLEDQTY>${qty}</BILLEDQTY><BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${sign}</AMOUNT><ACTUALQTY>${qty}</ACTUALQTY><BILLEDQTY>${qty}</BILLEDQTY></BATCHALLOCATIONS.LIST><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${tx(main)}</LEDGERNAME><ISDEEMEDPOSITIVE>${pos}</ISDEEMEDPOSITIVE><AMOUNT>${sign}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
   }).join('');
   const feeSum = round2(fees.reduce((x, i) => x + itemAmount(i), 0)), state = TALLY_STATES[o.gstin.slice(0, 2)], mark = `${o.kind}:${o.id}`;
-  return `${vchHead(type, conn, mark, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>${buy ? '' : tag('VOUCHERNUMBER', tx(o.number))}<REFERENCE>${tx(o.number)}</REFERENCE>${buy ? tag('REFERENCEDATE', tallyDate(o.date)) : ''}<PARTYNAME>${tx(o.party)}</PARTYNAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME>${o.gstin ? tag('PARTYGSTIN', tx(o.gstin)) : ''}${state ? tag('STATENAME', tx(state)) + tag('PLACEOFSUPPLY', tx(state)) : ''}<NARRATION>${tx(`${buy ? 'Purchase bill' : 'Invoice'} ${o.number} from CRM ${tallyMark(o.kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</PERSISTEDVIEW><ISINVOICE>${inv ? 'Yes' : 'No'}</ISINVOICE><OBJVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</OBJVIEW>${party}${inv ? '' : line(main, round2(o.net - feeSum))}${line(set.charges, feeSum)}${line(set.cgst, o.cgst)}${line(set.sgst, o.sgst)}${line(set.igst, o.igst)}${line(set.round, o.round)}${stock}</VOUCHER>`;
+  return `${vchHead(type, conn, mark, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>${buy ? '' : tag('VOUCHERNUMBER', tx(o.number))}<REFERENCE>${tx(o.number)}</REFERENCE>${buy ? tag('REFERENCEDATE', tallyDate(o.date)) : ''}<PARTYNAME>${tx(o.party)}</PARTYNAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME>${o.gstin ? tag('PARTYGSTIN', tx(o.gstin)) : ''}${state ? tag('STATENAME', tx(state)) + tag('PLACEOFSUPPLY', tx(state)) : ''}${pi ? tag('ISOPTIONAL', 'Yes') : ''}<NARRATION>${tx(`${o.said || ''}${buy ? 'Purchase bill' : pi ? 'Proforma invoice' : 'Invoice'} ${o.number} from CRM ${tallyMark(o.kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</PERSISTEDVIEW><ISINVOICE>${inv ? 'Yes' : 'No'}</ISINVOICE><OBJVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</OBJVIEW>${party}${inv ? '' : line(main, round2(o.net - feeSum))}${line(set.charges, feeSum)}${line(set.cgst, o.cgst)}${line(set.sgst, o.sgst)}${line(set.igst, o.igst)}${line(set.round, o.round)}${stock}</VOUCHER>`;
 }
 // The money: a receipt for an invoice, a payment for a purchase
 function tallyPayment(o, set, conn, old) {
@@ -166,6 +168,7 @@ const TALLY_NAMES = ['ledgers', 'items', 'units', 'vtypes', 'groups'];
 const tallyKey = (kind, id) => `${kind}:${id}`;
 // main = the sale or purchase, pay = the receipt or payment. Entries born in Tally are never sent back.
 function tallyStep(o, link) {
+  if (link?.regular) return ''; // this PI became a sale in Tally
   if (link?.origin !== 'tally' && (!link?.main || link.main.hash !== o.hash)) return 'main';
   return o.kind !== 'expense' && o.paid && (!link?.pay || (link.pay.origin !== 'tally' && link.pay.total !== undefined && Math.abs(link.pay.total - o.total) > 0.001)) ? 'pay' : '';
 }
@@ -249,11 +252,17 @@ function tallyDone(s, text, f, now = Date.now()) {
     });
   };
   vouchers.forEach(v => {
-    const m = v.narration.match(/\[CRM (invoice|purchase|receipt|payment|expense):([\w-]+)\]/);
-    if (m) { // we made this one
+    const m = v.narration.match(/\[CRM (invoice|purchase|receipt|payment|expense|proforma):([\w-]+)\]/), sale = v.type.toLowerCase() === 'sales', ownPi = 't' + tallyHash(c.id + v.guid + '|pi');
+    // A PI that was made regular in Tally is a real sale now
+    const piKey = !sale ? '' : m?.[1] === 'proforma' ? tallyKey('proforma', m[2]) : !m && links[tallyKey('proforma', ownPi)] ? tallyKey('proforma', ownPi) : '', from = piKey && !v.optional && s.v >= 3 ? docs[piKey] : null, mainKey = Object.keys(links).find(k => k.startsWith('invoice:') && links[k].main?.guid === v.guid);
+    if (from && set.two && !mainKey && !v.cancelled && ['invoiced', 'cancelled'].includes(from.status)) { keep(piKey, { status: 'error', error: from.status === 'invoiced' ? 'This PI was made a regular sale in Tally, but the CRM already has an invoice for it. Make it Optional again in Tally, otherwise the sale is counted twice.' : 'This PI is cancelled here, but it was made a regular sale in Tally. Check it.', docAt: from.updatedAt, main: { ...(links[piKey].main || {}), alterId: v.alterId } }); return; }
+    if (from && !set.two) { keep(piKey, { status: 'error', error: 'Made a regular sale in Tally. Two-way sync is off, so make the invoice here yourself.', docAt: from.updatedAt }); return; }
+    if (m && !(from && (mainKey || !v.cancelled))) { // we made this one
       const pay = m[1] === 'receipt' || m[1] === 'payment', kind = { receipt: 'invoice', payment: 'purchase' }[m[1]] || m[1], key = tallyKey(kind, m[2]), d = docs[key], link = links[key], part = pay ? 'pay' : 'main', had = link?.[part]; if (!d) return;
       const o = tallyDoc(kind, d, s), party = v.ledgers.find(l => sameName(l.name, v.party)) || v.ledgers[0], cost = kind === 'expense', total = cost ? round2(-v.ledgers.filter(l => l.amount < 0).reduce((a, l) => a + l.amount, 0)) : round2(Math.abs(party?.amount || 0)), info = { kind, number: o.number, party: o.party, total: o.total, ...(pay || cost ? {} : { tallyNumber: v.number }) };
       const mine = { ...(had || {}), hash: had?.hash || (Math.abs(total - o.total) < 0.01 ? o.hash : 'unknown'), date: v.date, masterId: v.masterId || had?.masterId, guid: v.guid, alterId: v.alterId, echo: false };
+      if (v.optional && kind === 'invoice' && !pay) { keep(key, { ...info, [part]: mine, status: 'error', error: 'This invoice was made Optional in Tally, so it does not count as a sale there.', docAt: d.updatedAt }); return; }
+      if (kind === 'proforma' && mainKey) { if (docs[mainKey]) keep(mainKey, { status: 'error', error: 'This sale was made Optional again in Tally, so it does not count there. Cancel the invoice here if it is not a sale.', docAt: docs[mainKey].updatedAt, main: { ...links[mainKey].main, alterId: v.alterId } }); return; }
       if (v.cancelled) { keep(key, { ...info, [part]: mine, status: 'error', error: `${pay ? m[1] === 'receipt' ? 'The receipt' : 'The payment' : 'This entry'} was cancelled in Tally. It is unchanged here.`, docAt: d.updatedAt }); return; }
       if (!had || had.echo || had.alterId === v.alterId || pay) { const off = !pay && Math.abs(total - o.total) > 0.01 && had?.hash === o.hash; keep(key, { ...info, [part]: mine, bill: link?.bill || o.number, ...(off ? { status: 'error', error: `Tally saved ${total}, but the CRM has ${o.total}. Check the entry in Tally.` } : {}), ...(!had ? { status: 'sending', docAt: '' } : {}) }); return; }
       // Somebody changed it in Tally
@@ -265,13 +274,22 @@ function tallyDone(s, text, f, now = Date.now()) {
         const next = { custom, ...(Math.abs(e[0].amount - o.total) > 0.001 ? { amount: e[0].amount, items: [] } : {}) }, after = tallyDoc(kind, { ...d, ...next }, s); if (after.hash !== o.hash) put(key, { ...next, activities: [...(d.activities || []), note('Changed in Tally')] });
         const lost = !sameName(expenseLedger(after.category, set), e[0].name); keep(key, { ...info, total: after.total, [part]: { ...mine, hash: after.hash }, status: lost ? 'error' : 'ok', error: lost ? `The ledger was changed to "${e[0].name}" in Tally, but no category here uses it. Choose the category here.` : '', docAt: docs[key].updatedAt }); return;
       }
-      const l = voucherLines(v, set, products), next = { ...shape(v), ...(kind === 'invoice' ? {} : { billTotal: l.total }) }, after = tallyDoc(kind, { ...d, ...next }, s);
+      const l = voucherLines(v, set, products), next = { ...shape(v), ...(kind === 'purchase' ? { billTotal: l.total } : {}) }, after = tallyDoc(kind, { ...d, ...next }, s);
       if (l.rough) { keep(key, { ...info, [part]: mine, status: 'error', error: `Changed in Tally to ${l.total}, but the products could not be read. Please change it here too.`, docAt: d.updatedAt }); return; }
       if (after.hash !== o.hash) put(key, { ...next, ...(d.activities ? { activities: [...d.activities, note('Changed in Tally')] } : {}) });
       keep(key, { ...info, total: after.total, [part]: { ...mine, hash: after.hash }, status: 'ok', error: '', docAt: docs[key].updatedAt }); return;
     }
-    if (!set.two || v.optional || !v.guid) return;
+    if (!set.two || !v.guid) return;
     const type = v.type.toLowerCase();
+    if (v.optional) { // typed in Tally as Optional: a sale is a PI here, everything else is only a draft
+      if (type !== 'sales' || !(s.v >= 3)) return;
+      if (mainKey) { if (docs[mainKey]) keep(mainKey, { status: 'error', error: 'This invoice was made Optional in Tally, so it does not count as a sale there. Cancel it here if it is not a sale.', docAt: docs[mainKey].updatedAt, main: { ...links[mainKey].main, alterId: v.alterId } }); return; }
+      if (set.pi === 'no') return; const key = tallyKey('proforma', ownPi), d = docs[key], l = voucherLines(v, set, products), had = links[key], at = new Date(v.date + 'T12:00:00+05:30').getTime(), main = { guid: v.guid, masterId: v.masterId, alterId: v.alterId, date: v.date };
+      if (had) { if (!d) return; if (v.cancelled) { if (d.status !== 'cancelled') put(key, { status: 'cancelled', cancelledAt: now }); } else put(key, shape(v)); keep(key, { total: l.total, status: 'ok', error: '', docAt: docs[key].updatedAt, main }); return; }
+      if (v.cancelled || v.date < started || !(l.total > 0)) return;
+      put(key, { id: ownPi, number: v.number || v.ref || 'Tally', leadId: '', customerName: v.party, customerCompany: v.party, customerGstin: v.gstin || '', status: 'sent', notes: '', validUntil: at + 30 * 864e5, createdAt: at, createdBy: c.owner || '', fromTally: true, ...shape(v) }, true);
+      keep(key, { origin: 'tally', kind: 'proforma', number: v.number || v.ref, party: v.party, total: l.total, status: 'ok', error: '', docAt: now, main }); return;
+    }
     if (type === 'receipt' || type === 'payment') {
       v.ledgers.forEach(l => l.bills.filter(b => /agst/i.test(b.type)).forEach(b => {
         const kind = type === 'receipt' ? 'invoice' : 'purchase', key = Object.keys(links).find(k => k.startsWith(kind + ':') && links[k].bill === b.name && sameName(links[k].party || '', l.name)); if (!key || !docs[key] || links[key].pay) return;
@@ -280,13 +298,14 @@ function tallyDone(s, text, f, now = Date.now()) {
       })); if (type === 'payment') takeExpenses(v); return;
     }
     if (type !== 'sales' && type !== 'purchase') return;
-    const kind = type === 'sales' ? 'invoice' : 'purchase', known = Object.keys(links).find(k => links[k].main?.guid === v.guid), l = voucherLines(v, set, products), buy = kind === 'purchase';
+    const kind = type === 'sales' ? 'invoice' : 'purchase', known = Object.keys(links).find(k => k.startsWith(kind + ':') && links[k].main?.guid === v.guid), l = voucherLines(v, set, products), buy = kind === 'purchase';
     if (known) { const d = docs[known]; if (!d) return; if (v.cancelled) { if (!buy && d.status !== 'cancelled') put(known, { status: 'cancelled', cancelledAt: now }); keep(known, { status: buy ? 'error' : 'ok', error: buy ? 'This purchase was cancelled in Tally. Move it to Rejected here.' : '', docAt: docs[known].updatedAt, main: { ...links[known].main, alterId: v.alterId } }); return; } put(known, { ...shape(v), ...(buy ? { billTotal: l.total } : {}) }); keep(known, { total: l.total, docAt: docs[known].updatedAt, status: 'ok', error: '', main: { ...links[known].main, alterId: v.alterId } }); return; }
-    if (v.cancelled || v.date < started || !(l.total > 0)) return;
+    if (v.cancelled || (v.date < started && !from) || !(l.total > 0)) return;
     const id = 't' + tallyHash(c.id + v.guid), key = tallyKey(kind, id), at = new Date(v.date + 'T12:00:00+05:30').getTime(), cash = (s.names?.ledgers || []).some(n => sameName(n[0], v.party) && /cash|bank/i.test(n[1])), bill = v.ledgers.flatMap(z => z.bills).find(b => /new/i.test(b.type))?.name || v.ref || v.number;
-    if (!buy) put(key, { id, number: v.number || v.ref || 'Tally', leadId: '', customerName: v.party, customerCompany: v.party, customerGstin: v.gstin || '', status: cash ? 'paid' : 'unpaid', ...(cash ? { paidAt: at } : {}), notes: '', dueDate: at + 30 * 864e5, createdAt: at, createdBy: c.owner || '', fromTally: true, ...shape(v) }, true);
+    if (!buy) put(key, { id, number: v.number || v.ref || 'Tally', leadId: '', customerName: v.party, customerCompany: v.party, customerGstin: v.gstin || '', status: cash ? 'paid' : 'unpaid', ...(cash ? { paidAt: at } : {}), notes: '', dueDate: at + 30 * 864e5, createdAt: at, createdBy: c.owner || '', fromTally: true, ...(from ? { ...Object.fromEntries(['leadId', 'customerName', 'customerCompany', 'customerEmail', 'customerPhone', 'customerAddress', 'customerGstin', 'notes'].map(k => [k, from[k] || ''])), sourceId: from.id || piKey.slice(9), sourceNumber: from.number } : {}), ...shape(v) }, true);
     else put(key, { id, entityId: 'purchases', title: `${v.party} ${v.ref || v.number}`.trim().slice(0, 80), amount: '', stage: cash ? paidStage : openStage, ...(cash ? { closedAt: at } : {}), assignedTo: c.owner || '', leadId: '', files: [], billTotal: l.total, custom: { [purchaseField(s, 0, 'Supplier')]: v.party, [purchaseField(s, 1, 'Supplier GSTIN')]: v.gstin || '', [purchaseField(s, 2, 'Bill number')]: v.ref || v.number, [purchaseField(s, 3, 'Bill date')]: v.date }, createdAt: at, fromTally: true, activities: [note('Created from Tally')], ...shape(v) }, true);
     keep(key, { origin: 'tally', kind, number: v.number || v.ref, party: v.party, total: l.total, bill, status: 'ok', error: '', docAt: now, main: { guid: v.guid, masterId: v.masterId, alterId: v.alterId, date: v.date }, ...(cash ? { pay: { origin: 'tally', guid: v.guid } } : {}) });
+    if (from) { put(piKey, { status: 'invoiced' }); keep(piKey, { regular: true, status: 'ok', error: '', docAt: docs[piKey].updatedAt }); }
   });
   out.conn.cursor = job.upto; return out;
 }

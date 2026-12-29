@@ -115,7 +115,7 @@ ${'='.repeat(60)}
 For the person who looks after Tally. It takes about 5 minutes.
 Do the first test on a COPY of the company, not on the real accounts.
 
-This link sends paid invoices, purchases and expenses from the CRM to Tally,
+This link sends paid invoices, PIs, purchases and expenses from the CRM to Tally,
 and brings new entries from Tally to the CRM. It uses Tally's own XML
 connection on this computer.
 
