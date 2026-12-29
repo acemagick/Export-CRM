@@ -135,6 +135,7 @@ async function scanBill(files, ourGstin, say) {
     for (const [k, text] of [['supplier', 'Supplier name not found.'], ['gstin', 'Supplier GSTIN not found.'], ['billNo', 'Bill number not found.'], ['date', 'Bill date not found.']]) if (!a[k] && b[k]) { a[k] = b[k]; a.problems.splice(0, a.problems.length, ...a.problems.filter(p => p !== text)); }
     bill = a;
   }
+  bill.text = pages.flatMap(p => p.words.map(w => w.text)).join(' ').slice(0, 4000);
  bill.photo = pages.some(p => p.sure !== undefined); const low = pages.filter(p => p.sure !== undefined && p.sure < 65).length;
   if (low && !bill.hand) bill.problems.unshift('The photo is not very clear, so check every value.'); if (more) bill.problems.push(`Only the first ${MAX_BILL_PAGES} pages were read.`);
   return bill;

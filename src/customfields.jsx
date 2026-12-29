@@ -64,12 +64,12 @@ async function readSmallFile(file) {
   return { name: file.name, image: false, data: await asUrl(file) };
 }
 
-function FieldInput({ field, value, onChange, onPicked }) {
+function FieldInput({ field, value, onChange, onPicked, onDone, suggest }) {
   const { toast } = useApp();
   const [busy, setBusy] = useState(false);
   const label = <span className="text-xs font-medium text-gray-500 mb-1 block">{field.name}{field.required ? ' *' : ''}</span>;
   const wrap = (el, wide) => <label className={'block ' + (wide ? 'md:col-span-2' : '')}>{label}{el}</label>;
-  const txt = type => wrap(<input type={type} step="any" value={value ?? ''} onChange={e => onChange(e.target.value)} className={FIELD} />);
+  const txt = type => wrap(<><input type={type} step="any" value={value ?? ''} onChange={e => onChange(e.target.value)} onBlur={onDone ? e => onDone(e.target.value) : undefined} list={suggest?.length ? 'list-' + field.id : undefined} className={FIELD} />{suggest?.length > 0 && <datalist id={'list-' + field.id}>{suggest.map(s => <option key={s} value={s} />)}</datalist>}</>);
   switch (field.type) {
     case 'textarea': return wrap(<textarea rows={3} value={value || ''} onChange={e => onChange(e.target.value)} className={FIELD} />, true);
     case 'number': case 'money': return wrap(<input type="number" step="any" value={value ?? ''} onChange={e => onChange(e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />);

@@ -98,7 +98,7 @@ function useDocs() {
   return { store, blank, create, update, fromLead, convert, cancel, customerFromLead };
 }
 
-function ItemRows({ items, onChange, gstType, buying }) {
+function ItemRows({ items, onChange, gstType, buying, past }) {
   const set = (idx, key, val) => onChange(items.map((it, i) => i === idx ? { ...it, [key]: val } : it));
   const num = v => v === '' ? '' : Math.max(0, Number(v));
   const L = ({ children }) => <span className="text-[10px] text-gray-500 block mb-1">{children}</span>;
@@ -117,6 +117,7 @@ function ItemRows({ items, onChange, gstType, buying }) {
         <label>{L({ children: 'Discount %' })}<input type="number" min="0" max="100" step="any" value={item.disc ?? ''} placeholder="0" onChange={e => set(idx, 'disc', e.target.value === '' ? '' : Math.min(100, Math.max(0, Number(e.target.value))))} className={CELL} /></label>
         <div className="text-right">{L({ children: 'Amount' })}<div className="py-2 text-sm font-semibold text-gray-800 whitespace-nowrap">{fmtMoney(itemAmount(item))}</div></div>
       </div>
+      {(() => { const p = past && past(item); if (!p || Math.abs(p.rate - Number(item.rate || 0)) < 0.005) return null; return <div data-past className="text-xs text-gray-600 mt-2">Last time: <b>{fmtMoney(p.rate)}</b>{p.unit ? ' / ' + p.unit : ''}{p.number ? ` (${p.number})` : ''}{!buying && <button type="button" onClick={() => onChange(items.map((it, i) => i === idx ? { ...it, rate: p.rate, hsn: it.hsn || p.hsn, ...(it.productId ? {} : { unit: p.unit || it.unit, tax: p.tax ?? it.tax }) } : it))} className="text-brand-500 font-medium ml-2 py-1">Use this rate</button>}</div>; })()}
       <AddToProducts key={item.productId || 'new'} item={item} buying={buying} onLink={p => { const old = String(item.desc).trim(); onChange(items.map(it => (!it.productId && sameText(it.desc, old) ? { ...it, productId: p.id, desc: p.name, hsn: it.hsn || p.hsn || '' } : it))); }} />
       {item.extra?.length > 0 && <div className="text-[11px] text-gray-500 mt-2">Also printed: {item.extra.map(x => `${x.label}: ${x.text}`).join(', ')}</div>}
     </div>)}
@@ -149,7 +150,7 @@ function DocForm({ kind, initial, onClose }) {
   const k = DOC_KINDS[kind];
   const { leads: allLeads, currentUser, roles, toast, companyProfile } = useApp();
   const leads = myLeads(allLeads, currentUser, roles);
-  const { create, update, customerFromLead } = useDocs();
+  const { create, update, customerFromLead, store } = useDocs(), earlier = [...store.invoice[0], ...store.proforma[0], ...store.quotation[0]].filter(d => d.id !== initial.id);
   const [form, setForm] = useState(() => ({ gstType: 'intra', ...initial, items: initial.items.map(i => ({ ...i, tax: itemTax(i, initial) })) }));
   const set = (key, val) => setForm(prev => ({ ...prev, [key]: val }));
   const pickLead = id => {
@@ -171,19 +172,22 @@ function DocForm({ kind, initial, onClose }) {
     if (form.id) { update(kind, form.id, { ...form, items }); toast(`${form.number} updated`); } else create(kind, form);
     onClose();
   };
+  // A customer who had a document before: the empty fields are filled from it
+  const known = name => { const c = !form.leadId && learnCustomer(earlier, name); if (!c) return; const fill = CUSTOMER_FIELDS.filter(k => c[k] && !String(form[k] || '').trim()); if (!fill.length) return; setForm(prev => ({ ...prev, ...Object.fromEntries(fill.map(k => [k, c[k]])), ...(fill.includes('customerGstin') && c.gstType ? { gstType: c.gstType } : {}) })); toast(`Customer details filled from ${c.from}`, 'info'); };
+  const past = item => { const who = learnKey(form.customerName), co = learnKey(form.customerCompany); return who.length > 2 ? learnItem(earlier, item, d => learnKey(d.customerName) === who && (!co || !d.customerCompany || learnKey(d.customerCompany) === co)) : null; };
   const F = (label, key, wide) => <label className={'block ' + (wide ? 'md:col-span-2' : '')}><span className="text-xs font-medium text-gray-500 mb-1 block">{label}</span><input value={form[key] || ''} onChange={e => set(key, e.target.value)} className={FIELD} /></label>;
   return <div className="fade-in bg-white rounded-2xl p-6 border border-gray-100 shadow-sm max-w-4xl">
     <h3 className="text-lg font-bold text-gray-800 mb-5">{form.id ? 'Edit' : 'Create'} {k.one} <span className="text-brand-500">{form.number}</span></h3>
     <div className="grid grid-cols-2 gap-4 mb-6">
       <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">Lead (fills customer and products)</span><select value={form.leadId || ''} onChange={e => pickLead(e.target.value)} className={FIELD}><option value="">-- Select --</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select></label>
       <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">{k.dateLabel}</span><input type="date" value={isoDate(form[k.dateKey])} onChange={e => set(k.dateKey, fromIso(e.target.value))} className={FIELD} /></label>
-      {F('Customer name *', 'customerName')}{F('Company', 'customerCompany')}{F('Email', 'customerEmail')}{F('Phone', 'customerPhone')}{F('Billing address', 'customerAddress')}{F('Customer GSTIN', 'customerGstin')}
+      <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">Customer name *</span><input value={form.customerName || ''} onChange={e => set('customerName', e.target.value)} onBlur={e => known(e.target.value)} list="known-customers" className={FIELD} /><datalist id="known-customers">{[...new Set(earlier.map(d => String(d.customerName || '').trim()).filter(Boolean))].slice(0, 300).map(n => <option key={n} value={n} />)}</datalist></label>{F('Company', 'customerCompany')}{F('Email', 'customerEmail')}{F('Phone', 'customerPhone')}{F('Billing address', 'customerAddress')}{F('Customer GSTIN', 'customerGstin')}
       <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">GST type</span><select value={form.gstType} onChange={e => set('gstType', e.target.value)} className={FIELD}>{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       {F('Notes (printed on PDF)', 'notes')}
     </div>
     <div className="text-xs font-semibold text-gray-600 mb-2">Products</div>
     <VoiceBar doc={form} onChange={p => setForm(prev => ({ ...prev, ...p }))} gstFor={gstFor} onSave={save} onCustomer={voiceCustomer} />
-    <ItemRows items={form.items} gstType={form.gstType} onChange={items => set('items', items)} />
+    <ItemRows items={form.items} gstType={form.gstType} past={past} onChange={items => set('items', items)} />
     <div className="my-5"><RoundOff doc={form} onChange={p => setForm(prev => ({ ...prev, ...p }))} /><Totals doc={form} /></div>
     <div className="flex gap-3"><button onClick={save} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{form.id ? 'Save changes' : 'Create'}</button><button onClick={onClose} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Close</button></div>
   </div>;

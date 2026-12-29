@@ -119,22 +119,32 @@ function BillPhoto({ files, onHide }) {
 }
 
 function ItemForm({ entity, initial, keepOpen }) {
-  const { customFields, users, leads, roles, currentUser, setModalContent, toast, products, companyProfile } = useApp();
+  const { customFields, users, leads, roles, currentUser, setModalContent, toast, products, companyProfile, entityItems } = useApp();
   const { save } = useEntityItems();
-  const fields = fieldsOf(customFields, entity.id);
+  const fields = fieldsOf(customFields, entity.id), spends = entity.id === 'expenses', closed = entity.pipelines.flatMap(p => p.stages).filter(s => s.type === 'failed').map(s => s.id);
+  const FIELD_NAMES = ['Supplier', 'Supplier GSTIN', 'Bill number', 'Bill date', 'Category', 'Paid to', 'Bill date'], ownField = n => fields.find(f => f.id === `f_${entity.id}_${n}`) || fields.find(f => sameText(f.name, FIELD_NAMES[n])), get = (row, n) => { const f = ownField(n); return f ? (row.custom || {})[f.id] : ''; };
+  const others = itemsOf(entityItems, entity.id).filter(r => r.id !== initial?.id && !closed.includes(r.stage));
   const [form, setForm] = useState(() => ({ entityId: entity.id, title: '', amount: '', items: [], gstType: 'intra', stage: entity.pipelines[0].stages[0].id, assignedTo: currentUser?.id || '', leadId: '', files: [], custom: {}, ...initial }));
   const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }));
   const lines = entity.hasItems && validItems(form.items).length > 0;
-  const scans = entity.id === 'purchases';
+  const scans = entity.id === 'purchases', reads = scans || spends;
   const [scan, setScan] = useState(null); // { busy } while reading, then { bill, kept } or { error }
   const [photo, setPhoto] = useState(false);
   const ourGstin = String(companyProfile?.gstin || '').toUpperCase().trim();
   // Fills what is still empty. With `all`, also replaces what is already filled.
-  const useBill = (bill, all) => {
+  const useExpense = raw => {
+    const bill = raw.seen && !raw.total ? { ...raw, total: raw.seen, hand: false } : raw;
+    const payee = learnPayee(others, get, bill.supplier), cat = learnCategory(others, get, payee, ownField(4)?.options || [], bill.text || bill.items.map(i => i.desc).join(' ')), learnt = [...(payee !== bill.supplier ? ['name'] : []), ...(cat.learnt ? ['category'] : [])];
+    const problems = bill.problems.filter(p => /not very clear|Only the first|Bill date|Almost no text/.test(p)); if (!bill.supplier) problems.push('The name of the shop or person was not found.'); if (!cat.category) problems.push('Choose the category.'); if (!bill.total) problems.push('The amount was not found.');
+    setForm(prev => { const custom = { ...prev.custom }, put = (n, v) => { const f = ownField(n); if (f && v && (bill.ai || isBlank(custom[f.id]))) custom[f.id] = v; }; put(5, payee); put(4, cat.category); put(6, bill.date); return { ...prev, custom, readSupplier: bill.supplier, title: prev.title.trim() ? prev.title : payee.slice(0, 80), amount: bill.total && (bill.ai || isBlank(prev.amount)) ? bill.total : prev.amount }; });
+    setScan({ bill: { ...bill, problems, learnt } }); if (bill.hand || bill.ai) setPhoto(true);
+  };
+  const useBill = (raw, all) => {
+    if (spends) return useExpense(raw); const bill = raw.learnt ? raw : learnPurchase(raw, others, get);
     const own = (name, i) => fields.find(f => f.id === 'f_purchases_' + i) || fields.find(f => sameText(f.name, name));
     const kept = [];
     setForm(prev => {
-      const custom = { ...prev.custom }, next = { ...prev, custom };
+      const custom = { ...prev.custom }, next = { ...prev, custom, readSupplier: bill.readSupplier };
       [['Supplier', 0, bill.supplier], ['Supplier GSTIN', 1, bill.gstin], ['Bill number', 2, bill.billNo], ['Bill date', 3, bill.date]].forEach(([name, i, v]) => { const f = own(name, i); if (f && v && (all || isBlank(custom[f.id]))) custom[f.id] = v; });
       if (!prev.title.trim() && bill.supplier) next.title = `${bill.supplier}${bill.billNo ? ' ' + bill.billNo : ''}`.slice(0, 80);
       if (bill.items.length && (all || !validItems(prev.items).length)) {
@@ -151,13 +161,13 @@ function ItemForm({ entity, initial, keepOpen }) {
     setScan({ bill, kept: !all && kept.length > 0 }); if (bill.hand) setPhoto(true);
   };
   const readBill = async files => {
-    const good = files.filter(canScan); if (!scans || !files.length) return;
+    const good = files.filter(canScan); if (!reads || !files.length) return;
     if (!good.length) return setScan({ error: 'This kind of file is saved but cannot be read. To fill the values, upload the bill as a PDF or a photo.' });
     setScan({ busy: 'Opening the bill...' });
     try { useBill(await scanBill(good, ourGstin, busy => setScan({ busy }))); }
     catch (e) { console.warn(e); setScan({ error: /password|could not be opened/i.test(e.message || '') ? e.message : 'The bill could not be read. Check your internet and try again, or type the values.' }); }
   };
-  const pic = (form.files || []).find(f => f.image && f.data), canAsk = scans && pic && !scan?.busy && !scan?.bill?.ai && (scan?.bill ? scan.bill.hand || !scan.bill.fits : !scan && !lines); // printed bills that add up never need it
+  const pic = (form.files || []).find(f => f.image && f.data), canAsk = reads && pic && !scan?.busy && !scan?.bill?.ai && (scan?.bill ? scan.bill.hand || (spends ? !scan.bill.total : !scan.bill.fits) : !scan && !lines && (scans || isBlank(form.amount))); // printed bills that add up never need it
   const readHand = async () => {
     if (DEMO_MODE && !window.__handTest) return toast('In the demo this is switched off. Sign in to the real CRM to read handwriting.', 'error');
     setPhoto(true); setScan({ busy: 'Reading the handwriting. This can take up to a minute...' });
@@ -165,7 +175,13 @@ function ItemForm({ entity, initial, keepOpen }) {
   };
   const close = () => setModalContent(form.id ? <ItemDetail id={form.id} /> : null);
   const sumNow = lines ? itemValue(form) : 0, mismatch = lines && Number(form.billTotal) > 0 && Math.abs(sumNow - Number(form.billTotal)) > 0.01;
-  const doubt = scans && lines ? (mismatch ? `The products add up to ${fmtMoney(sumNow)}, but the bill says ${fmtMoney(form.billTotal)}` : scan?.bill && !form.billTotal ? 'The bill total is empty, so nothing could be checked' : '') : '', [sureOf, setSureOf] = useState(''); // a wrong bill is not saved by one quick click
+  // The same bill twice is a common mistake
+  const billNo = learnKey(get(form, 2)), twin = scans ? billNo && learnKey(get(form, 0)).length > 2 && others.find(r => learnKey(get(r, 2)) === billNo && learnKey(get(r, 0)) === learnKey(get(form, 0))) : spends && learnKey(get(form, 5)).length > 2 && get(form, 6) && Number(form.amount) > 0 && others.find(r => learnKey(get(r, 5)) === learnKey(get(form, 5)) && get(r, 6) === get(form, 6) && Math.abs(itemValue(r) - Number(form.amount)) < 0.01);
+  const typed = n => v => { // supplier or payee typed by hand
+    if (n === 0) { const k = learnSupplier(others, get, v), g = ownField(1); if (k?.gstin && g && isBlank(form.custom[g.id])) { setForm(prev => ({ ...prev, custom: { ...prev.custom, [g.id]: k.gstin } })); toast('Supplier GSTIN filled from an earlier bill', 'info'); } }
+    if (n === 5) { const c = ownField(4), k = learnCategory(others, get, v, c?.options || []); if (c && k.learnt && isBlank(form.custom[c.id])) { setForm(prev => ({ ...prev, custom: { ...prev.custom, [c.id]: k.category } })); toast(`Category filled as last time: ${k.category}`, 'info'); } } };
+  const names = n => [...new Set(others.map(r => String(get(r, n) || '').trim()).filter(Boolean))].slice(0, 300), past = item => { const who = learnKey(get(form, 0)); return scans && who.length > 2 ? learnItem(others, item, r => learnKey(get(r, 0)) === who) : null; };
+  const doubt = twin ? `${entity.single} #${twin.no} already has this ${scans ? 'bill number' : 'amount and date'} for ${get(form, scans ? 0 : 5)}` : scans && lines ? (mismatch ? `The products add up to ${fmtMoney(sumNow)}, but the bill says ${fmtMoney(form.billTotal)}` : scan?.bill && !form.billTotal ? 'The bill total is empty, so nothing could be checked' : '') : '', [sureOf, setSureOf] = useState(''); // a wrong bill is not saved by one quick click
   const submit = () => {
     if (scan?.busy) return toast('Please wait, the bill is still being read', 'error');
     if (!lines && form.amount !== '' && !(Number(form.amount) >= 0)) return toast('Amount must be 0 or more', 'error');
@@ -178,7 +194,7 @@ function ItemForm({ entity, initial, keepOpen }) {
   const Box = (label, el) => <label className="block"><span className="text-xs font-medium text-gray-500 mb-1 block">{label}</span>{el}</label>;
   return <div className="p-6" data-item-form>
     <div className="flex items-center justify-between mb-5"><h2 className="text-lg font-bold text-gray-800">{form.id ? `Edit ${entity.single} #${form.no}` : `New ${entity.single}`}</h2><button onClick={close} aria-label="Close" className="w-9 h-9 text-gray-500 hover:text-gray-700"><i className="fa-solid fa-xmark text-lg"></i></button></div>
-    {scans && <div data-scan className="border border-brand-200 bg-gray-50 rounded-xl p-4 mb-5">
+    {reads && <div data-scan className="border border-brand-200 bg-gray-50 rounded-xl p-4 mb-5">
       <div className="flex flex-wrap items-center gap-3"><div className="flex-1 min-w-[200px]"><div className="text-sm font-semibold text-gray-800">Fill from the bill</div><div className="text-xs text-gray-600">Choose a PDF or a clear photo. The values are filled in below for you to check.</div></div>
         {!scan?.busy && (form.files || []).some(canScan) && <button type="button" onClick={() => readBill(form.files)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Read saved bill</button>}
         {!photo && (form.files || []).some(f => f.image) && <button type="button" onClick={() => setPhoto(true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Show bill photo</button>}</div>
@@ -186,29 +202,32 @@ function ItemForm({ entity, initial, keepOpen }) {
       {scan?.error && <p role="alert" className="text-sm text-red-600 mt-3">{scan.error}</p>}
       {(canAsk || (scan?.again && pic)) && <div data-ask-hand className="mt-3 flex flex-wrap items-center gap-3"><button type="button" onClick={readHand} className="bg-brand-500 text-white px-4 py-2 rounded-lg text-xs font-medium"><i className="fa-solid fa-pen-nib mr-2"></i>Read handwriting with AI</button><span className="text-xs text-gray-600 flex-1 min-w-[200px]">For handwritten bills. This sends the photo to Cloudflare AI. It is free up to a daily limit.</span></div>}
       {scan?.bill && <div data-scan-result className="mt-3 text-sm space-y-1">
-        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{scan.bill.hand && !lines ? 'This bill looks handwritten. The reader knows printed letters only, not handwriting.' : !lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : scan.bill.ai ? `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Now compare them with the photo.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
-        {scan.bill.hand && !lines && <p data-hand className="text-gray-700">{[...fields.filter(f => ['f_purchases_0', 'f_purchases_1', 'f_purchases_2', 'f_purchases_3'].includes(f.id) && !isBlank(form.custom[f.id])).map(f => f.name)].length ? 'The printed part was filled in. ' : ''}Look at the photo, check what is filled in, and type the rest: bill number, date, products and total. If the rate is for 100 kg, divide it by 100: 7500 becomes 75 per kg. The CRM then checks your total.</p>}
+        {spends && <p className={form.amount ? 'text-green-700 font-medium' : 'text-red-600 font-medium'}>{scan.bill.hand && !form.amount ? 'This bill looks handwritten. Look at the photo and type the values, or use AI.' : form.amount ? 'The values were filled in. Compare the amount with the bill before saving.' : 'Some values were read. Please complete the rest.'}</p>}
+        {scan.bill.learnt?.length > 0 && <p data-learnt className="text-gray-700"><i className="fa-solid fa-check text-green-700 mr-1"></i>Filled from your earlier records: {scan.bill.learnt.join(', ')}.</p>}
+        {!spends && <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{scan.bill.hand && !lines ? 'This bill looks handwritten. The reader knows printed letters only, not handwriting.' : !lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : scan.bill.ai ? `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Now compare them with the photo.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>}
+        {scan.bill.hand && !lines && scans && <p data-hand className="text-gray-700">{[...fields.filter(f => ['f_purchases_0', 'f_purchases_1', 'f_purchases_2', 'f_purchases_3'].includes(f.id) && !isBlank(form.custom[f.id])).map(f => f.name)].length ? 'The printed part was filled in. ' : ''}Look at the photo, check what is filled in, and type the rest: bill number, date, products and total. If the rate is for 100 kg, divide it by 100: 7500 becomes 75 per kg. The CRM then checks your total.</p>}
         {scan.bill.ai && <p data-ai-note className="text-gray-700 font-medium">• This was read from handwriting by AI, which can make mistakes. Compare every value with the photo.</p>}
-        {scan.bill.photo && !scan.bill.hand && !scan.bill.ai && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
+        {scan.bill.photo && !spends && !scan.bill.hand && !scan.bill.ai && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
         {scan.bill.problems.map((x, i) => <p key={i} className="text-gray-700">• {x}</p>)}
         {scan.kept && <button type="button" onClick={() => useBill(scan.bill, true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium mt-1">Replace my values with the bill's values</button>}
       </div>}
     </div>}
-    {scans && photo && <BillPhoto files={form.files} onHide={() => setPhoto(false)} />}
+    {reads && photo && <BillPhoto files={form.files} onHide={() => setPhoto(false)} />}
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {scans && <FieldInput field={{ ...FILES_FIELD, name: 'Bill (PDF or photo)' }} value={form.files} onChange={v => set('files', v)} onPicked={readBill} />}
+      {reads && <FieldInput field={{ ...FILES_FIELD, name: 'Bill (PDF or photo)' }} value={form.files} onChange={v => set('files', v)} onPicked={readBill} />}
       {Box('Title', <input value={form.title} onChange={e => set('title', e.target.value)} placeholder={`Leave empty for "${entity.single} #..."`} className={FIELD} />)}
       {Box(lines ? 'Amount ₹ (added up from the products)' : 'Amount ₹', <input type="number" min="0" step="any" disabled={lines} value={lines ? itemValue(form) : form.amount} onChange={e => set('amount', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD + ' disabled:opacity-60'} />)}
       {entity.hasStages && !form.id && Box('Stage', <select value={form.stage} onChange={e => set('stage', e.target.value)} className={FIELD}>{entity.pipelines.map(p => <optgroup key={p.id} label={p.name}>{p.stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>)}</select>)}
       {Box('Responsible person', <select value={form.assignedTo || ''} onChange={e => set('assignedTo', e.target.value)} className={FIELD}><option value="">-- Select --</option>{users.filter(u => u.status !== 'removed').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select>)}
       {Box('Lead (optional)', <select value={form.leadId || ''} onChange={e => set('leadId', e.target.value)} className={FIELD}><option value="">-- None --</option>{leads.filter(l => l.id === form.leadId || canUserAccessLead(l, currentUser, roles, 'view')).map(l => <option key={l.id} value={l.id}>{l.name}{l.company ? ` (${l.company})` : ''}</option>)}</select>)}
-      {fields.map(f => <FieldInput key={f.id} field={f} value={form.custom[f.id]} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />)}
+      {fields.map(f => { const n = reads && f.type === 'text' ? (scans ? [0] : [5]).find(x => ownField(x)?.id === f.id) : undefined; return <FieldInput key={f.id} field={f} value={form.custom[f.id]} onDone={n === undefined ? undefined : typed(n)} suggest={n === undefined ? undefined : names(n)} onChange={v => setForm(prev => ({ ...prev, custom: { ...prev.custom, [f.id]: v } }))} />; })}
       {scans && Box('Total printed on the bill ₹', <input type="number" min="0" step="any" value={form.billTotal ?? ''} onChange={e => set('billTotal', e.target.value === '' ? '' : Number(e.target.value))} className={FIELD} />)}
-      {!scans && <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />}
+      {!reads && <FieldInput field={FILES_FIELD} value={form.files} onChange={v => set('files', v)} />}
     </div>
     {entity.hasItems && <div className="mt-5"><div className="flex flex-wrap items-center justify-between gap-2 mb-2"><span className="text-xs font-semibold text-gray-600">Products and charges</span><label className="flex items-center gap-2 text-xs text-gray-500">GST type<select value={form.gstType} onChange={e => set('gstType', e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white">{Object.entries(GST_TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
       <VoiceBar doc={form} buying onChange={p => setForm(prev => ({ ...prev, ...p }))} />
-      <ItemRows items={form.items} gstType={form.gstType} buying onChange={v => set('items', v)} />{lines && <div className="mt-3"><RoundOff doc={{ ...form, items: validItems(form.items) }} bill={scans ? form.billTotal : 0} onChange={p => setForm(prev => ({ ...prev, ...p }))} /><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
+      <ItemRows items={form.items} gstType={form.gstType} buying past={past} onChange={v => set('items', v)} />{lines && <div className="mt-3"><RoundOff doc={{ ...form, items: validItems(form.items) }} bill={scans ? form.billTotal : 0} onChange={p => setForm(prev => ({ ...prev, ...p }))} /><Totals doc={{ ...form, items: validItems(form.items) }} />{mismatch && <p data-mismatch className="text-sm text-red-600 text-right mt-2">This does not match the bill total of {fmtMoney(form.billTotal)}.</p>}</div>}</div>}
+    {twin && <p role="alert" data-twin className="text-sm text-red-600 mt-5">{doubt}. Is it the same bill?</p>}
     <div className="flex gap-3 mt-6"><button onClick={submit} className="bg-brand-500 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-brand-600">{doubt && sureOf === doubt ? 'Save anyway' : 'Save'}</button><button onClick={close} className="bg-gray-100 text-gray-600 px-6 py-2.5 rounded-xl text-sm font-medium">Cancel</button></div>
   </div>;
 }
