@@ -39,7 +39,6 @@ ${libs.map(script).join('')}${script(`(()=>{${app}\n})();`)}</body></html>`;
   ['tesseract.js-core/tesseract-core-lstm.wasm.js', 'core/'], ['tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'core/'], ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'lang/']]
   .forEach(([from, to]) => { mkdirSync('dist/scan/' + to, { recursive: true }); copyFileSync(nm + from, 'dist/scan/' + to + from.split('/').pop()); });
 writeFileSync('dist/index.html', html);
-import('node:fs').then(fs => { if (fs.existsSync('trial')) { mkdirSync('dist/trial', { recursive: true }); fs.readdirSync('trial').forEach(f => copyFileSync('trial/' + f, 'dist/trial/' + f)); } }); // temporary samples
 rmSync('dist/tw.css'); // already inside index.html
 writeFileSync('dist/_headers', '/*\n  X-Robots-Tag: noindex\n  X-Content-Type-Options: nosniff\n'); // keep the demo out of search engines
 console.log('dist/index.html', (html.length / 1e6).toFixed(1) + ' MB');
@@ -47,4 +46,4 @@ console.log('dist/index.html', (html.length / 1e6).toFixed(1) + ' MB');
 // The server part (Tally link). It uses the same money rules as the screens.
 const pick = n => text('src/config.js').match(new RegExp(`const ${n} = '([^']*)'`))[1];
 mkdirSync('dist-worker', { recursive: true });
-writeFileSync('dist-worker/worker.js', `const SUPABASE_URL = '${pick('SUPABASE_URL')}', SUPABASE_KEY = '${pick('SUPABASE_KEY')}';\n` + ['src/money.js', 'src/tallycore.js', 'src/aibill.js', 'src/aitrial.js', 'src/worker.js'].map(text).join('\n'));
+writeFileSync('dist-worker/worker.js', `const SUPABASE_URL = '${pick('SUPABASE_URL')}', SUPABASE_KEY = '${pick('SUPABASE_KEY')}';\n` + ['src/money.js', 'src/tallycore.js', 'src/aibill.js', 'src/worker.js'].map(text).join('\n'));
