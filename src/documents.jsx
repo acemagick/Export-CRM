@@ -223,6 +223,7 @@ function DocsView({ kind }) {
     kind === 'quotation' && ['draft', 'sent'].includes(d.status) && Btn('Mark rejected', 'fa-thumbs-down', () => status(d, 'rejected')),
     kind === 'quotation' && d.status !== 'rejected' && Btn('Make PI', 'fa-file-signature', () => preview('proforma', convert(kind, d, 'proforma')), 'text-indigo-600'),
     kind !== 'invoice' && !['rejected', 'cancelled', 'invoiced'].includes(d.status) && Btn('Make invoice', 'fa-receipt', () => preview('invoice', convert(kind, d, 'invoice')), 'text-green-700'),
+    kind === 'proforma' && open(d) && Btn(asking === 'paid' + d.id ? 'Click again: makes a paid invoice' : 'Mark paid', 'fa-circle-check', () => { if (asking !== 'paid' + d.id) return setAsking('paid' + d.id); setAsking(null); const inv = convert(kind, d, 'invoice'); if (inv) { update('invoice', inv.id, { status: 'paid', paidAt: Date.now() }); preview('invoice', inv); } }, 'text-green-700'),
     kind === 'invoice' && d.status === 'unpaid' && Btn('Mark paid', 'fa-circle-check', () => status(d, 'paid'), 'text-green-700'),
     (kind === 'quotation' || open(d)) && Btn(asking === d.id ? 'Click again to confirm' : (kind === 'quotation' ? 'Delete' : 'Cancel'), 'fa-ban', () => remove(d), 'text-red-600')
   ].filter(Boolean);

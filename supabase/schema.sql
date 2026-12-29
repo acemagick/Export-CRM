@@ -186,7 +186,7 @@ create table if not exists public.tally_links (id text primary key, data jsonb n
 create table if not exists public.tally_key (id text primary key default 'one' check (id = 'one'), key_hash text not null, created_at timestamptz not null default now());
 create index if not exists tally_links_guid_idx on public.tally_links ((data->'main'->>'guid'));
 create index if not exists tally_links_bill_idx on public.tally_links ((data->>'bill'));
-insert into public.tally_state (id, data) values ('version', '{"v":3}') on conflict (id) do update set data = excluded.data; -- 2 = expenses, 3 = PIs
+insert into public.tally_state (id, data) values ('version', '{"v":4}') on conflict (id) do update set data = excluded.data; -- 2 = expenses, 3 = PIs, 4 = sent when made, not only when paid
 do $$
 declare t text;
 begin
@@ -242,24 +242,24 @@ begin
     v_from := coalesce(nullif(v_set->>'fromTs', '')::numeric::bigint, (v_conn->>'createdAt')::numeric::bigint);
     select coalesce(jsonb_agg(w order by w->'doc'->'createdAt'), '[]') into v_work from (
       (select jsonb_build_object('kind', 'invoice', 'doc', i.data || jsonb_build_object('id', i.id), 'link', l.data) w from public.invoices i left join public.tally_links l on l.id = 'invoice:' || i.id
-        where (i.data->>'status' = 'paid' or (i.data->>'status' = 'unpaid' and v_set->>'saleWhen' = 'made')) and (l.id is null or l.data->>'docAt' is distinct from i.data->>'updatedAt')
+        where (i.data->>'status' = 'paid' or (i.data->>'status' = 'unpaid' and v_set->>'saleWhen' = 'made') or l.id is not null) and (l.id is null or l.data->>'docAt' is distinct from i.data->>'updatedAt')
           and (l.id is not null or greatest(coalesce(nullif(i.data->>'createdAt', '')::numeric, 0), coalesce(nullif(i.data->>'paidAt', '')::numeric, 0))   >= v_from) order by i.created_at limit 20)
       union all
       (select jsonb_build_object('kind', 'proforma', 'doc', i.data || jsonb_build_object('id', i.id), 'link', l.data) from public.proformas i left join public.tally_links l on l.id = 'proforma:' || i.id
         where coalesce(v_set->>'pi', 'made') <> 'no' and (l.id is null or l.data->>'docAt' is distinct from i.data->>'updatedAt')
           and (l.id is not null or (i.data->>'status' <> 'cancelled' and (i.data->>'status' <> 'draft' or coalesce(v_set->>'pi', 'made') = 'made') and coalesce(nullif(i.data->>'createdAt', '')::numeric, 0) >= v_from)) order by i.created_at limit 20)
       union all
-      (select jsonb_build_object('kind', 'purchase', 'doc', p.data || jsonb_build_object('id', p.id), 'link', l.data) from public.entity_items p left join public.tally_links l on l.id = 'purchase:' || p.id
+      (select jsonb_build_object('kind', 'purchase', 'doc', p.data || jsonb_build_object('id', p.id), 'link', l.data) from public.entity_items p left join public.tally_links l on l.id = 'purchase:' || p.id left join lateral (select g->>'type' as type from public.entities e, jsonb_array_elements(e.data->'pipelines') f, jsonb_array_elements(f->'stages') g where e.id = 'purchases' and g->>'id' = p.data->>'stage' limit 1) g on true
         where p.data->>'entityId' = 'purchases' and (l.id is null or l.data->>'docAt' is distinct from p.data->>'updatedAt')
-          and exists (select 1 from public.entities e, jsonb_array_elements(e.data->'pipelines') f, jsonb_array_elements(f->'stages') g where e.id = 'purchases' and g->>'id' = p.data->>'stage' and g->>'type' = 'success')
-          and (l.id is not null or coalesce(nullif(p.data->>'closedAt', '')::numeric, nullif(p.data->>'updatedAt', '')::numeric, 0) >= v_from) order by p.created_at limit 20)
+          and (l.id is not null or (greatest(coalesce(nullif(p.data->>'createdAt', '')::numeric, 0), case when g.type = 'success' then coalesce(nullif(p.data->>'closedAt', '')::numeric, 0) else 0 end) >= v_from
+            and (coalesce(g.type, '') = 'success' or (coalesce(v_set->>'buyWhen', 'made') <> 'paid' and coalesce(g.type, '') <> 'failed')))) order by p.created_at limit 20)
       union all
-      (select jsonb_build_object('kind', 'expense', 'doc', p.data || jsonb_build_object('id', p.id), 'link', l.data) from public.entity_items p left join public.tally_links l on l.id = 'expense:' || p.id
+      (select jsonb_build_object('kind', 'expense', 'doc', p.data || jsonb_build_object('id', p.id), 'link', l.data) from public.entity_items p left join public.tally_links l on l.id = 'expense:' || p.id left join lateral (select g->>'type' as type from public.entities e, jsonb_array_elements(e.data->'pipelines') f, jsonb_array_elements(f->'stages') g where e.id = 'expenses' and g->>'id' = p.data->>'stage' limit 1) g on true
         where p.data->>'entityId' = 'expenses' and coalesce(v_set->>'exp', 'true') <> 'false' and (l.id is null or l.data->>'docAt' is distinct from p.data->>'updatedAt')
-          and exists (select 1 from public.entities e, jsonb_array_elements(e.data->'pipelines') f, jsonb_array_elements(f->'stages') g where e.id = 'expenses' and g->>'id' = p.data->>'stage' and g->>'type' = 'success')
-          and (l.id is not null or coalesce(nullif(p.data->>'closedAt', '')::numeric, nullif(p.data->>'updatedAt', '')::numeric, 0) >= v_from) order by p.created_at limit 20)) x;
+          and (l.id is not null or (greatest(coalesce(nullif(p.data->>'createdAt', '')::numeric, 0), case when g.type = 'success' then coalesce(nullif(p.data->>'closedAt', '')::numeric, 0) else 0 end) >= v_from
+            and (coalesce(g.type, '') = 'success' or (coalesce(v_set->>'buyWhen', 'made') <> 'paid' and coalesce(g.type, '') <> 'failed')))) order by p.created_at limit 20)) x;
   end if;
-  return jsonb_build_object('v', 3, 'conn', v_conn, 'work', v_work, 'entity', (select data from public.entities where id = 'purchases'), 'expense', (select data from public.entities where id = 'expenses'), 'fields', (select coalesce(jsonb_agg(data || jsonb_build_object('id', id)), '[]') from public.custom_fields where data->>'entity' in ('purchases', 'expenses')))
+  return jsonb_build_object('v', 4, 'conn', v_conn, 'work', v_work, 'entity', (select data from public.entities where id = 'purchases'), 'expense', (select data from public.entities where id = 'expenses'), 'fields', (select coalesce(jsonb_agg(data || jsonb_build_object('id', id)), '[]') from public.custom_fields where data->>'entity' in ('purchases', 'expenses')))
     || case when p_names then jsonb_build_object('names', '{"ledgers":[],"items":[],"units":[],"vtypes":[],"groups":[]}'::jsonb || coalesce((select data from public.tally_state where id = 'names'), '{}')) else '{}'::jsonb end;
 end $$;
 create or replace function public.tally_find(p_key text, p_ids text[], p_guids text[], p_bills text[], p_products boolean) returns jsonb language plpgsql stable security definer set search_path = '' as $$

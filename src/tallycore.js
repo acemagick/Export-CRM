@@ -48,6 +48,7 @@ const isCharge = i => !i.productId && /\b(un-?loading|loading|freight|transport|
 const purchaseField = (s, n, name) => { const own = (s.fields || []).filter(f => f.entity === 'purchases'); return (own.find(f => f.id === 'f_purchases_' + n) || own.find(f => sameName(f.name, name)) || { id: 'f_purchases_' + n }).id; };
 const purchaseStages = s => (s.entity?.pipelines || []).flatMap(p => p.stages);
 // Expenses: one Payment entry in Tally (expense ledger, paid from cash or bank). s.expense = the Expenses entity.
+const stageType = (stages, id) => stages.find(x => x.id === id)?.type || '';
 const expenseStages = s => (s.expense?.pipelines || []).flatMap(p => p.stages);
 const expenseField = (s, n, name) => { const own = (s.fields || []).filter(f => f.entity === 'expenses'); return own.find(f => f.id === 'f_expenses_' + n) || own.find(f => sameName(f.name, name)) || { id: 'f_expenses_' + n }; };
 const expenseLedger = (cat, set) => String((set.cats || {})[cat] || cat || '').trim();
@@ -59,8 +60,11 @@ function isExpenseLedger(name, names, set) {
 }
 function expenseDoc(d, s) {
   const items = validItems(d.items), get = (n, name) => String((d.custom || {})[expenseField(s, n, name).id] || '').trim(), day = get(6, 'Bill date'), cat = get(4, 'Category');
-  const o = { kind: 'expense', id: d.id, number: `E-${d.no}`, category: cat, to: get(5, 'Paid to'), title: String(d.title || '').trim(), items: [], gstin: '', total: round2(items.length ? calcDoc({ ...d, items }).total : Number(d.amount) || 0), paid: expenseStages(s).find(x => x.id === d.stage)?.type === 'success', date: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : tallyDay(d.closedAt || d.updatedAt || Date.now()) };
-  o.party = o.to || o.title || cat; o.paidDate = o.date; o.hash = tallyHash(JSON.stringify(['expense', o.date, cat, o.total])); return o;
+  const o = { kind: 'expense', id: d.id, number: `E-${d.no}`, category: cat, to: get(5, 'Paid to'), title: String(d.title || '').trim(), items: [], gstin: '', total: round2(items.length ? calcDoc({ ...d, items }).total : Number(d.amount) || 0), paid: stageType(expenseStages(s), d.stage) === 'success', off: stageType(expenseStages(s), d.stage) === 'failed' };
+  // Paid on a later day than it was entered: the money left on that later day. Otherwise the date on the bill.
+  const later = o.paid && d.closedAt && d.createdAt && tallyDay(d.closedAt) > tallyDay(d.createdAt); o.date = later ? tallyDay(d.closedAt) : /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : tallyDay((o.paid && d.closedAt) || d.createdAt || d.updatedAt || Date.now());
+  o.said = o.off ? 'REJECTED in CRM. ' : o.paid ? '' : 'NOT PAID YET. ';
+  o.party = o.to || o.title || cat; o.paidDate = o.date; o.hash = tallyHash(JSON.stringify(['expense', o.date, cat, o.total, ...(o.paid ? [] : [o.said])])); return o;
 }
 // The expense lines of a Payment made in Tally: [{ name, amount }]. GST and round off in the same entry belong to the first one.
 function expenseLines(v, names, set) {
@@ -75,9 +79,11 @@ function tallyDoc(kind, d, s) {
   const bill = get(3, 'Bill date'), tax = re => round2(c.taxLines.filter(t => re.test(t.label)).reduce((x, t) => x + t.amount, 0)), paidAt = buy ? d.closedAt || d.updatedAt : d.paidAt || d.updatedAt;
   const o = { kind, id: d.id, number: buy ? get(2, 'Bill number') || `P-${d.no}` : String(d.number || ''), date: buy && /^\d{4}-\d{2}-\d{2}$/.test(bill) ? bill : tallyDay(d.createdAt), party: (buy ? get(0, 'Supplier') : d.customerCompany || d.customerName || '').trim(), gstin: (buy ? get(1, 'Supplier GSTIN') : d.customerGstin || '').toUpperCase().replace(/\s/g, ''), address: buy ? '' : d.customerAddress || '', items, gstType: d.gstType || 'intra', net: c.subtotal, cgst: tax(/^CGST/), sgst: tax(/^SGST/), igst: tax(/^IGST/), round: c.roundOff, total: c.total, billTotal: Number(d.billTotal) || 0, amountOnly: buy && !items.length && Number(d.amount) > 0, paid: buy ? purchaseStages(s).find(x => x.id === d.stage)?.type === 'success' : d.status === 'paid', paidDate: tallyDay(paidAt || Date.now()) };
   if (o.paidDate < o.date) o.paidDate = o.date;
+  // Cancelled or rejected here after it went to Tally: it becomes Optional there, so it no longer counts
+  o.off = buy ? stageType(purchaseStages(s), d.stage) === 'failed' : kind === 'invoice' && d.status === 'cancelled'; if (o.off) o.said = buy ? 'REJECTED in CRM. ' : 'CANCELLED in CRM. ';
   // A PI is an Optional sale in Tally: it never counts as a sale. The words in the entry say when it must not be made a sale any more.
-  if (kind === 'proforma') Object.assign(o, { paid: false, said: d.status === 'invoiced' ? 'INVOICE ALREADY MADE in CRM, do not make this regular. ' : d.status === 'cancelled' ? 'CANCELLED in CRM. ' : '' });
-  o.hash = tallyHash(JSON.stringify([...(kind === 'proforma' ? ['pi', o.said] : []), o.number, o.date, o.party, o.gstType, o.total, o.round, items.map(i => [i.desc.trim(), Number(i.qty), i.unit || '', Number(i.rate), itemDisc(i), itemTax(i, d)])]));
+  if (kind === 'proforma') Object.assign(o, { paid: false, said: d.status === 'invoiced' ? 'INVOICE ALREADY MADE in CRM, do not make this regular. ' : d.status === 'cancelled' ? 'CANCELLED in CRM. ' : '', off: d.status === 'cancelled' });
+  o.hash = tallyHash(JSON.stringify([...(kind === 'proforma' ? ['pi', o.said] : o.off ? ['off'] : []), o.number, o.date, o.party, o.gstType, o.total, o.round, items.map(i => [i.desc.trim(), Number(i.qty), i.unit || '', Number(i.rate), itemDisc(i), itemTax(i, d)])]));
   return o;
 }
 
@@ -124,7 +130,7 @@ const vchHead = (type, conn, mark, old) => (old?.masterId ? `<VOUCHER DATE="${lo
 function tallyVoucher(o, set, names, conn, old) {
   if (o.kind === 'expense') {
     const cat = expenseLedger(o.category, set), name = names.ledgers.find(l => sameName(l[0], cat))?.[0] || cat, about = [o.title, o.to && !sameName(o.to, o.title) ? 'paid to ' + o.to : ''].filter(Boolean).join(', ');
-    return `${vchHead('Payment', conn, `expense:${o.id}`, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>Payment</VOUCHERTYPENAME><PARTYLEDGERNAME>${tx(name)}</PARTYLEDGERNAME><NARRATION>${tx(`${about || 'Expense'} (${o.number} from CRM) ${tallyMark('expense', o.id)}`)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${ledgerLine('ALLLEDGERENTRIES', name, o.total, true)}${ledgerLine('ALLLEDGERENTRIES', set.bank, o.total, false)}</VOUCHER>`;
+    return `${vchHead('Payment', conn, `expense:${o.id}`, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>Payment</VOUCHERTYPENAME><PARTYLEDGERNAME>${tx(name)}</PARTYLEDGERNAME>${tag('ISOPTIONAL', o.paid ? 'No' : 'Yes')}<NARRATION>${tx(`${o.said}${about || 'Expense'} (${o.number} from CRM) ${tallyMark('expense', o.id)}`)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${ledgerLine('ALLLEDGERENTRIES', name, o.total, true)}${ledgerLine('ALLLEDGERENTRIES', set.bank, o.total, false)}</VOUCHER>`;
   }
   const buy = o.kind === 'purchase', pi = o.kind === 'proforma', type = buy ? 'Purchase' : pi ? names.vtypes?.find(x => sameName(x[0], set.piType || '') && /^sales$/i.test(x[1] || x[0]))?.[0] || 'Sales' : 'Sales', inv = set.items, list = inv ? 'LEDGERENTRIES' : 'ALLLEDGERENTRIES', main = buy ? set.purchase : set.sales, goods = inv ? o.items.filter(i => !(buy && isCharge(i))) : [], fees = buy ? o.items.filter(isCharge) : [];
   const line = (name, amount) => (amount ? ledgerLine(list, name, Math.abs(amount), buy ? amount > 0 : amount < 0) : '');
@@ -134,12 +140,12 @@ function tallyVoucher(o, set, names, conn, old) {
     return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${tx(t[0])}</STOCKITEMNAME><ISDEEMEDPOSITIVE>${pos}</ISDEEMEDPOSITIVE><RATE>${Number(i.rate)}/${tx(t[1])}</RATE>${itemDisc(i) ? tag('DISCOUNT', itemDisc(i)) : ''}<AMOUNT>${sign}</AMOUNT><ACTUALQTY>${qty}</ACTUALQTY><BILLEDQTY>${qty}</BILLEDQTY><BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${sign}</AMOUNT><ACTUALQTY>${qty}</ACTUALQTY><BILLEDQTY>${qty}</BILLEDQTY></BATCHALLOCATIONS.LIST><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${tx(main)}</LEDGERNAME><ISDEEMEDPOSITIVE>${pos}</ISDEEMEDPOSITIVE><AMOUNT>${sign}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
   }).join('');
   const feeSum = round2(fees.reduce((x, i) => x + itemAmount(i), 0)), state = TALLY_STATES[o.gstin.slice(0, 2)], mark = `${o.kind}:${o.id}`;
-  return `${vchHead(type, conn, mark, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>${buy ? '' : tag('VOUCHERNUMBER', tx(o.number))}<REFERENCE>${tx(o.number)}</REFERENCE>${buy ? tag('REFERENCEDATE', tallyDate(o.date)) : ''}<PARTYNAME>${tx(o.party)}</PARTYNAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME>${o.gstin ? tag('PARTYGSTIN', tx(o.gstin)) : ''}${state ? tag('STATENAME', tx(state)) + tag('PLACEOFSUPPLY', tx(state)) : ''}${pi ? tag('ISOPTIONAL', 'Yes') : ''}<NARRATION>${tx(`${o.said || ''}${buy ? 'Purchase bill' : pi ? 'Proforma invoice' : 'Invoice'} ${o.number} from CRM ${tallyMark(o.kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</PERSISTEDVIEW><ISINVOICE>${inv ? 'Yes' : 'No'}</ISINVOICE><OBJVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</OBJVIEW>${party}${inv ? '' : line(main, round2(o.net - feeSum))}${line(set.charges, feeSum)}${line(set.cgst, o.cgst)}${line(set.sgst, o.sgst)}${line(set.igst, o.igst)}${line(set.round, o.round)}${stock}</VOUCHER>`;
+  return `${vchHead(type, conn, mark, old)}<DATE>${tallyDate(o.date)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>${buy ? '' : tag('VOUCHERNUMBER', tx(o.number))}<REFERENCE>${tx(o.number)}</REFERENCE>${buy ? tag('REFERENCEDATE', tallyDate(o.date)) : ''}<PARTYNAME>${tx(o.party)}</PARTYNAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME>${o.gstin ? tag('PARTYGSTIN', tx(o.gstin)) : ''}${state ? tag('STATENAME', tx(state)) + tag('PLACEOFSUPPLY', tx(state)) : ''}${tag('ISOPTIONAL', pi || o.off ? 'Yes' : 'No')}<NARRATION>${tx(`${o.said || ''}${buy ? 'Purchase bill' : pi ? 'Proforma invoice' : 'Invoice'} ${o.number} from CRM ${tallyMark(o.kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</PERSISTEDVIEW><ISINVOICE>${inv ? 'Yes' : 'No'}</ISINVOICE><OBJVIEW>${inv ? 'Invoice' : 'Accounting'} Voucher View</OBJVIEW>${party}${inv ? '' : line(main, round2(o.net - feeSum))}${line(set.charges, feeSum)}${line(set.cgst, o.cgst)}${line(set.sgst, o.sgst)}${line(set.igst, o.igst)}${line(set.round, o.round)}${stock}</VOUCHER>`;
 }
 // The money: a receipt for an invoice, a payment for a purchase
-function tallyPayment(o, set, conn, old) {
+function tallyPayment(o, set, conn, old, off) { // off = moved back from Paid: the payment becomes Optional
   const buy = o.kind === 'purchase', type = buy ? 'Payment' : 'Receipt', kind = buy ? 'payment' : 'receipt';
-  return `${vchHead(type, conn, `${kind}:${o.id}`, old)}<DATE>${tallyDate(o.paidDate)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME><NARRATION>${tx(`${type} for ${o.number} from CRM ${tallyMark(kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${ledgerLine('ALLLEDGERENTRIES', o.party, o.total, buy, `<BILLALLOCATIONS.LIST><NAME>${tx(o.number)}</NAME><BILLTYPE>Agst Ref</BILLTYPE><AMOUNT>${money2(buy ? -o.total : o.total)}</AMOUNT></BILLALLOCATIONS.LIST>`, true)}${ledgerLine('ALLLEDGERENTRIES', set.bank, o.total, !buy)}</VOUCHER>`;
+  return `${vchHead(type, conn, `${kind}:${o.id}`, old)}<DATE>${tallyDate(o.paidDate)}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><PARTYLEDGERNAME>${tx(o.party)}</PARTYLEDGERNAME>${tag('ISOPTIONAL', off ? 'Yes' : 'No')}<NARRATION>${tx(`${off ? 'NOT PAID in CRM any more. ' : ''}${type} for ${o.number} from CRM ${tallyMark(kind, o.id)}`)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${ledgerLine('ALLLEDGERENTRIES', o.party, o.total, buy, `<BILLALLOCATIONS.LIST><NAME>${tx(o.number)}</NAME><BILLTYPE>Agst Ref</BILLTYPE><AMOUNT>${money2(buy ? -o.total : o.total)}</AMOUNT></BILLALLOCATIONS.LIST>`, true)}${ledgerLine('ALLLEDGERENTRIES', set.bank, o.total, !buy)}</VOUCHER>`;
 }
 
 // ---------- Tally voucher -> CRM ----------
@@ -169,8 +175,10 @@ const tallyKey = (kind, id) => `${kind}:${id}`;
 // main = the sale or purchase, pay = the receipt or payment. Entries born in Tally are never sent back.
 function tallyStep(o, link) {
   if (link?.regular) return ''; // this PI became a sale in Tally
+  if (o.off && (!link?.main || link.main.gone)) return ''; // never went there, or is already cancelled there
   if (link?.origin !== 'tally' && (!link?.main || link.main.hash !== o.hash)) return 'main';
-  return o.kind !== 'expense' && o.paid && (!link?.pay || (link.pay.origin !== 'tally' && link.pay.total !== undefined && Math.abs(link.pay.total - o.total) > 0.001)) ? 'pay' : '';
+  if (['purchase', 'invoice'].includes(o.kind) && !o.paid && link?.pay && link.pay.origin !== 'tally' && !link.pay.off) return 'unpay';
+  return o.kind !== 'expense' && o.paid && (!link?.pay || link.pay.off || (link.pay.origin !== 'tally' && link.pay.total !== undefined && Math.abs(link.pay.total - o.total) > 0.001)) ? 'pay' : '';
 }
 
 // s = { conn, names, work: [{ kind, doc, link }], entity, fields }. Returns { xml, conn } or { wait, conn }.
@@ -191,10 +199,11 @@ function tallyNext(s, now = Date.now(), id = Math.random().toString(36).slice(2,
   if (!s.names) return { needNames: true };
   const links = [];
   for (const w of s.work) {
-    const o = tallyDoc(w.kind, w.doc, s), key = tallyKey(w.kind, w.doc.id), link = w.link || {}, step = tallyStep(o, w.link), save = more => links.push({ id: key, data: { ...link, kind: w.kind, number: o.number, party: o.party, total: o.total, docAt: w.doc.updatedAt, at: now, ...more } });
-    if (!step) { save({ status: 'ok', error: '' }); continue; }
-    const why = tallyProblem(o, set, s.names); if (why) { save({ status: 'error', error: why }); continue; }
-    const job = { key, step, hash: o.hash, docAt: w.doc.updatedAt, date: step === 'pay' ? o.paidDate : o.date, last: step === 'pay' || !tallyStep(o, { ...link, main: { ...(link.main || {}), hash: o.hash } }), bill: o.number, info: { kind: w.kind, number: o.number, party: o.party, total: o.total } };
+    const o = tallyDoc(w.kind, w.doc, s), key = tallyKey(w.kind, w.doc.id), link = w.link || {}, step = tallyStep(o, w.link), save = more => links.push({ id: key, data: { ...link, kind: w.kind, number: o.number, party: o.party, total: o.total, paid: o.paid, docAt: w.doc.updatedAt, at: now, ...more } });
+    if (!step) { const back = o.kind === 'purchase' && !o.paid && !o.off && link.pay?.origin === 'tally'; save(back ? { status: 'error', error: 'It is paid in Tally, but not here. Move it to Paid, or correct the payment in Tally.' } : { status: o.off && !link.main && link.origin !== 'tally' ? 'skip' : 'ok', error: '' }); continue; }
+    const why = step === 'unpay' ? '' : tallyProblem(o, set, s.names); if (why) { save({ status: 'error', error: why }); continue; }
+    const job = { key, step, hash: o.hash, docAt: w.doc.updatedAt, date: step === 'pay' ? o.paidDate : step === 'unpay' ? link.pay.date : o.date, last: step === 'pay' || step === 'unpay' || !tallyStep(o, { ...link, main: { ...(link.main || {}), hash: o.hash } }), bill: o.number, info: { kind: w.kind, number: o.number, party: o.party, total: o.total, paid: o.paid } };
+    if (step === 'unpay') return { ...ask('voucher', tallySend('Vouchers', set.company, [tallyPayment({ ...o, paidDate: link.pay.date || o.paidDate, total: link.pay.total || o.total, ...(link.origin === 'tally' ? { number: link.bill || o.number, party: link.party || o.party } : {}) }, set, c.id, link.pay, true)]), job), links };
     if (step === 'pay') return { ...ask('voucher', tallySend('Vouchers', set.company, [tallyPayment(link.origin === 'tally' ? { ...o, number: link.bill || o.number, party: link.party || o.party } : o, set, c.id, link.pay)]), job), links };
     const masters = tallyMasters(o, set, s.names);
     if (masters.length) return { ...ask('masters', tallySend('All Masters', set.company, masters.map(m => m.xml)), { ...job, add: masters.map(m => [m.kind, m.row]) }), links };
@@ -229,14 +238,15 @@ function tallyDone(s, text, f, now = Date.now()) {
     const r = tallyResult(text), base = { ...job.info, docAt: job.docAt };
     if (!r.ok) { keep(job.key, { ...base, status: 'error', error: r.error }); return out; }
     if (job.kind === 'masters') { out.addNames = job.add; return out; }
-    keep(job.key, { ...base, bill: links[job.key]?.bill || job.bill, status: job.last ? 'ok' : 'sending', error: '', docAt: job.last ? job.docAt : '', [job.step]: { ...(links[job.key]?.[job.step] || {}), hash: job.hash, date: job.date, total: job.info.total, echo: true, ...(r.masterId ? { masterId: r.masterId } : {}) } });
+    const part = job.step === 'main' ? 'main' : 'pay';
+    keep(job.key, { ...base, bill: (job.step !== 'main' && links[job.key]?.bill) || job.bill, status: job.last ? 'ok' : 'sending', error: '', docAt: job.last ? job.docAt : '', [part]: { ...(links[job.key]?.[part] || {}), hash: job.hash, date: job.date, total: job.info.total, echo: true, off: job.step === 'unpay', ...(r.masterId ? { masterId: r.masterId } : {}) } });
     out.conn.checkAt = 0; return out; // read it back at once
   }
   // pull: everything that changed in Tally since the last time
   const vouchers = xmlAll(x, 'VOUCHER').map(v => readVoucher(v, s.names || {})).filter(v => v.date).sort((a, b) => a.alterId - b.alterId), docs = { ...(f.docs || {}) }, products = f.products || [], started = c.startedOn || tallyDay(c.createdAt || now);
   const put = (key, patch, isNew) => { docs[key] = { ...(docs[key] || {}), ...patch, updatedAt: now }; const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)], old = out.docs.find(d => d.id === id && d.kind === kind); if (old) Object.assign(old.data, patch, { updatedAt: now }); else out.docs.push({ kind, id, isNew: !!isNew, data: { ...patch, updatedAt: now } }); };
   const paidStage = purchaseStages(s).find(z => z.type === 'success')?.id, openStage = (purchaseStages(s).find(z => z.id === 'pur_ok') || purchaseStages(s).find(z => !z.type))?.id, note = t => ({ type: 'note', text: t, at: now, author: 'Tally' });
-  const markPaid = (key, date, guid) => { const d = docs[key], buy = key.startsWith('purchase:'); if (!d) return; const at = new Date(date + 'T12:00:00+05:30').getTime(); if (!buy && d.status !== 'cancelled' && d.status !== 'paid') put(key, { status: 'paid', paidAt: at }); if (buy && paidStage && purchaseStages(s).find(z => z.id === d.stage)?.type !== 'success') put(key, { stage: paidStage, closedAt: at, activities: [...(d.activities || []), note('Payment found in Tally')] }); keep(key, { pay: { origin: 'tally', guid }, docAt: docs[key].updatedAt, status: 'ok', error: '' }); };
+  const markPaid = (key, date, guid) => { const d = docs[key], buy = key.startsWith('purchase:'); if (!d) return; const at = new Date(date + 'T12:00:00+05:30').getTime(); if (!buy && d.status !== 'cancelled' && d.status !== 'paid') put(key, { status: 'paid', paidAt: at }); if (buy && paidStage && purchaseStages(s).find(z => z.id === d.stage)?.type !== 'success') put(key, { stage: paidStage, closedAt: at, activities: [...(d.activities || []), note('Payment found in Tally')] }); keep(key, { pay: { origin: 'tally', guid }, paid: true, docAt: docs[key].updatedAt, status: 'ok', error: '' }); };
   const shape = v => { const l = voucherLines(v, set, products); return { items: l.items, gstType: l.gstType, roundOff: l.roundOff, roundMode: '' }; };
   const catOf = name => { const list = expenseField(s, 4, 'Category').options || []; return Object.keys(set.cats || {}).find(k => sameName(set.cats[k], name) && list.includes(k)) || list.find(k => sameName(k, name)) || ''; };
   // A Payment made in Tally: every expense ledger in it is one expense here
@@ -259,9 +269,13 @@ function tallyDone(s, text, f, now = Date.now()) {
     if (from && !set.two) { keep(piKey, { status: 'error', error: 'Made a regular sale in Tally. Two-way sync is off, so make the invoice here yourself.', docAt: from.updatedAt }); return; }
     if (m && !(from && (mainKey || !v.cancelled))) { // we made this one
       const pay = m[1] === 'receipt' || m[1] === 'payment', kind = { receipt: 'invoice', payment: 'purchase' }[m[1]] || m[1], key = tallyKey(kind, m[2]), d = docs[key], link = links[key], part = pay ? 'pay' : 'main', had = link?.[part]; if (!d) return;
-      const o = tallyDoc(kind, d, s), party = v.ledgers.find(l => sameName(l.name, v.party)) || v.ledgers[0], cost = kind === 'expense', total = cost ? round2(-v.ledgers.filter(l => l.amount < 0).reduce((a, l) => a + l.amount, 0)) : round2(Math.abs(party?.amount || 0)), info = { kind, number: o.number, party: o.party, total: o.total, ...(pay || cost ? {} : { tallyNumber: v.number }) };
-      const mine = { ...(had || {}), hash: had?.hash || (Math.abs(total - o.total) < 0.01 ? o.hash : 'unknown'), date: v.date, masterId: v.masterId || had?.masterId, guid: v.guid, alterId: v.alterId, echo: false };
-      if (v.optional && kind === 'invoice' && !pay) { keep(key, { ...info, [part]: mine, status: 'error', error: 'This invoice was made Optional in Tally, so it does not count as a sale there.', docAt: d.updatedAt }); return; }
+      const o = tallyDoc(kind, d, s), party = v.ledgers.find(l => sameName(l.name, v.party)) || v.ledgers[0], cost = kind === 'expense', total = cost ? round2(-v.ledgers.filter(l => l.amount < 0).reduce((a, l) => a + l.amount, 0)) : round2(Math.abs(party?.amount || 0)), info = { kind, number: o.number, party: o.party, total: o.total, paid: o.paid, ...(pay || cost ? {} : { tallyNumber: v.number }) };
+      const mine = { ...(had || {}), hash: had?.hash || (Math.abs(total - o.total) < 0.01 ? o.hash : 'unknown'), date: v.date, masterId: v.masterId || had?.masterId, guid: v.guid, alterId: v.alterId, echo: false, gone: v.cancelled };
+      const moved = had && !had.echo && had.alterId !== v.alterId;
+      if (pay && moved && had.off && !v.optional && !v.cancelled) { markPaid(key, v.date, v.guid); return; }
+      if (pay && moved && !had.off && v.optional) { keep(key, { ...info, [part]: mine, status: 'error', error: `${m[1] === 'receipt' ? 'The receipt' : 'The payment'} was made Optional in Tally, so it does not count there. It is still paid here.`, docAt: d.updatedAt }); return; }
+      if (o.off && moved && kind !== 'proforma' && !pay && !v.optional && !v.cancelled && had.hash === o.hash) { keep(key, { ...info, [part]: mine, status: 'error', error: `This is ${kind === 'invoice' ? 'cancelled' : 'rejected'} here, but it was made a regular entry in Tally. Check it.`, docAt: d.updatedAt }); return; }
+      if (v.optional && !o.off && ['invoice', 'purchase'].includes(kind) && !pay && had?.hash === o.hash) { keep(key, { ...info, [part]: mine, status: 'error', error: `This ${kind} was made Optional in Tally, so it does not count there.`, docAt: d.updatedAt }); return; }
       if (kind === 'proforma' && mainKey) { if (docs[mainKey]) keep(mainKey, { status: 'error', error: 'This sale was made Optional again in Tally, so it does not count there. Cancel the invoice here if it is not a sale.', docAt: docs[mainKey].updatedAt, main: { ...links[mainKey].main, alterId: v.alterId } }); return; }
       if (v.cancelled) { keep(key, { ...info, [part]: mine, status: 'error', error: `${pay ? m[1] === 'receipt' ? 'The receipt' : 'The payment' : 'This entry'} was cancelled in Tally. It is unchanged here.`, docAt: d.updatedAt }); return; }
       if (!had || had.echo || had.alterId === v.alterId || pay) { const off = !pay && Math.abs(total - o.total) > 0.01 && had?.hash === o.hash; keep(key, { ...info, [part]: mine, bill: link?.bill || o.number, ...(off ? { status: 'error', error: `Tally saved ${total}, but the CRM has ${o.total}. Check the entry in Tally.` } : {}), ...(!had ? { status: 'sending', docAt: '' } : {}) }); return; }
@@ -270,9 +284,12 @@ function tallyDone(s, text, f, now = Date.now()) {
       if (had.hash !== o.hash) { keep(key, { ...info, [part]: mine, status: 'error', error: 'Changed both here and in Tally. "Try again" sends the CRM version to Tally.', docAt: d.updatedAt }); return; }
       if (cost) {
         const e = expenseLines(v, s.names || {}, set); if (e.length !== 1) { keep(key, { ...info, [part]: mine, status: 'error', error: `Changed in Tally: it now has ${e.length ? 'more than one' : 'no'} expense ledger. Please change it here too.`, docAt: d.updatedAt }); return; }
-        const custom = { ...d.custom }, cat = expenseLedger(o.category, set); if (v.date !== o.date) custom[expenseField(s, 6, 'Bill date').id] = v.date; if (!sameName(cat, e[0].name)) custom[expenseField(s, 4, 'Category').id] = catOf(e[0].name) || o.category;
-        const next = { custom, ...(Math.abs(e[0].amount - o.total) > 0.001 ? { amount: e[0].amount, items: [] } : {}) }, after = tallyDoc(kind, { ...d, ...next }, s); if (after.hash !== o.hash) put(key, { ...next, activities: [...(d.activities || []), note('Changed in Tally')] });
-        const lost = !sameName(expenseLedger(after.category, set), e[0].name); keep(key, { ...info, total: after.total, [part]: { ...mine, hash: after.hash }, status: lost ? 'error' : 'ok', error: lost ? `The ledger was changed to "${e[0].name}" in Tally, but no category here uses it. Choose the category here.` : '', docAt: docs[key].updatedAt }); return;
+        const custom = { ...d.custom }, cat = expenseLedger(o.category, set); if (!sameName(cat, e[0].name)) custom[expenseField(s, 4, 'Category').id] = catOf(e[0].name) || o.category;
+        const next = { custom, ...(Math.abs(e[0].amount - o.total) > 0.001 ? { amount: e[0].amount, items: [] } : {}) }, day = new Date(v.date + 'T12:00:00+05:30').getTime(), go = t => expenseStages(s).find(z => (t ? z.type === t : z.id === 'exp_ok')) || expenseStages(s).find(z => (z.type || '') === t);
+        if (!v.optional && !o.paid) Object.assign(next, { stage: go('success')?.id || d.stage, closedAt: day }); else if (v.optional && o.paid) Object.assign(next, { stage: go('')?.id || d.stage, closedAt: null }); else if (o.paid && v.date !== o.date) next.closedAt = day; // regular = paid, Optional = not paid yet
+        let after = tallyDoc(kind, { ...d, ...next }, s); if (after.date !== v.date) { custom[expenseField(s, 6, 'Bill date').id] = v.date; after = tallyDoc(kind, { ...d, ...next }, s); }
+        if (after.hash !== o.hash) put(key, { ...next, activities: [...(d.activities || []), note(after.paid && !o.paid ? 'Paid in Tally' : o.paid && !after.paid ? 'Made Optional in Tally: not paid' : 'Changed in Tally')] });
+        const lost = !sameName(expenseLedger(after.category, set), e[0].name); keep(key, { ...info, total: after.total, paid: after.paid, [part]: { ...mine, hash: after.hash }, status: lost ? 'error' : 'ok', error: lost ? `The ledger was changed to "${e[0].name}" in Tally, but no category here uses it. Choose the category here.` : '', docAt: docs[key].updatedAt }); return;
       }
       const l = voucherLines(v, set, products), next = { ...shape(v), ...(kind === 'purchase' ? { billTotal: l.total } : {}) }, after = tallyDoc(kind, { ...d, ...next }, s);
       if (l.rough) { keep(key, { ...info, [part]: mine, status: 'error', error: `Changed in Tally to ${l.total}, but the products could not be read. Please change it here too.`, docAt: d.updatedAt }); return; }
