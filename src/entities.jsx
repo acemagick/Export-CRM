@@ -110,6 +110,14 @@ const PILL = on => 'px-3 py-1.5 rounded-lg text-xs font-medium ' + (on ? 'bg-bra
 const StageTag = ({ stage }) => stage ? <span className="px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: stage.color + '26', color: 'inherit', border: `1px solid ${stage.color}` }}>{stage.label}</span> : <span className="text-gray-400">-</span>;
 
 // ---- One record: form ----
+// The bill photo inside the form, so that a handwritten bill can be typed without switching windows.
+function BillPhoto({ files, onHide }) {
+  const pics = (files || []).filter(f => f.image && f.data), [at, setAt] = useState(0), [zoom, setZoom] = useState(1); const pic = pics[Math.min(at, pics.length - 1)]; if (!pic) return null;
+  const B = (label, icon, run) => <button type="button" aria-label={label} title={label} onClick={run} className="w-9 h-9 rounded-lg bg-gray-100 text-gray-700 text-xs"><i className={'fa-solid ' + icon}></i></button>;
+  return <div data-bill-photo className="sticky top-0 z-10 bg-white border border-gray-200 rounded-xl p-2 mb-5 shadow-md"><div className="flex items-center gap-2 mb-2"><span className="text-xs font-semibold text-gray-700 flex-1">Bill photo. Scroll inside it to see the rest.</span>{pics.length > 1 && B('Next photo', 'fa-chevron-right', () => setAt((at + 1) % pics.length))}{B('Smaller', 'fa-magnifying-glass-minus', () => setZoom(Math.max(0.5, zoom - 0.25)))}{B('Bigger', 'fa-magnifying-glass-plus', () => setZoom(Math.min(3, zoom + 0.25)))}{B('Hide the bill photo', 'fa-xmark', onHide)}</div>
+    <div className="overflow-auto rounded-lg bg-gray-50" style={{ height: '32vh' }}><img src={pic.data} alt="Bill" style={{ width: zoom * 100 + '%', maxWidth: 'none', display: 'block' }} /></div></div>;
+}
+
 function ItemForm({ entity, initial, keepOpen }) {
   const { customFields, users, leads, roles, currentUser, setModalContent, toast, products, companyProfile } = useApp();
   const { save } = useEntityItems();
@@ -119,6 +127,7 @@ function ItemForm({ entity, initial, keepOpen }) {
   const lines = entity.hasItems && validItems(form.items).length > 0;
   const scans = entity.id === 'purchases';
   const [scan, setScan] = useState(null); // { busy } while reading, then { bill, kept } or { error }
+  const [photo, setPhoto] = useState(false);
   const ourGstin = String(companyProfile?.gstin || '').toUpperCase().trim();
   // Fills what is still empty. With `all`, also replaces what is already filled.
   const useBill = (bill, all) => {
@@ -134,11 +143,12 @@ function ItemForm({ entity, initial, keepOpen }) {
         next.gstType = bill.gstType; next.roundOff = 0; next.roundMode = '';
         const gap = round2(bill.total - calcDoc(next).total); if (bill.total && Math.abs(gap) <= 1) next.roundOff = gap;
       }
+      if (bill.hand && !validItems(prev.items).length) { next.items = [{ ...blankItem(), ...(bill.noGst ? { tax: 0 } : {}) }]; if (bill.noGst) next.gstType = 'none'; }
       if (bill.total && (all || isBlank(prev.billTotal))) next.billTotal = bill.total;
       return next;
     });
     if (validItems(form.items).length || fields.some(f => !isBlank(form.custom[f.id]))) kept.push(1);
-    setScan({ bill, kept: !all && kept.length > 0 });
+    setScan({ bill, kept: !all && kept.length > 0 }); if (bill.hand) setPhoto(true);
   };
   const readBill = async files => {
     const good = files.filter(canScan); if (!scans || !files.length) return;
@@ -164,16 +174,19 @@ function ItemForm({ entity, initial, keepOpen }) {
     <div className="flex items-center justify-between mb-5"><h2 className="text-lg font-bold text-gray-800">{form.id ? `Edit ${entity.single} #${form.no}` : `New ${entity.single}`}</h2><button onClick={close} aria-label="Close" className="w-9 h-9 text-gray-500 hover:text-gray-700"><i className="fa-solid fa-xmark text-lg"></i></button></div>
     {scans && <div data-scan className="border border-brand-200 bg-gray-50 rounded-xl p-4 mb-5">
       <div className="flex flex-wrap items-center gap-3"><div className="flex-1 min-w-[200px]"><div className="text-sm font-semibold text-gray-800">Fill from the bill</div><div className="text-xs text-gray-600">Choose a PDF or a clear photo. The values are filled in below for you to check.</div></div>
-        {!scan?.busy && (form.files || []).some(canScan) && <button type="button" onClick={() => readBill(form.files)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Read saved bill</button>}</div>
+        {!scan?.busy && (form.files || []).some(canScan) && <button type="button" onClick={() => readBill(form.files)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Read saved bill</button>}
+        {!photo && (form.files || []).some(f => f.image) && <button type="button" onClick={() => setPhoto(true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium">Show bill photo</button>}</div>
       {scan?.busy && <p role="status" className="text-sm text-brand-600 mt-3"><i className="fa-solid fa-spinner fa-spin mr-2"></i>{scan.busy}</p>}
       {scan?.error && <p role="alert" className="text-sm text-red-600 mt-3">{scan.error}</p>}
       {scan?.bill && <div data-scan-result className="mt-3 text-sm space-y-1">
-        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{!lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
-        {scan.bill.photo && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
+        <p className={mismatch || !lines || !form.billTotal ? 'text-red-600 font-medium' : 'text-green-700 font-medium'}>{scan.bill.hand && !lines ? 'This bill looks handwritten. The reader knows printed letters only, not handwriting.' : !lines ? 'Some values were read. Please complete the rest.' : !form.billTotal ? 'The bill total was not found, so the values could not be checked. Compare them with the bill.' : mismatch ? `Products, charges and GST add up to ${fmtMoney(sumNow)}, but the bill total is ${fmtMoney(form.billTotal)}. Please correct it.` : `The values add up to the bill total of ${fmtMoney(form.billTotal)}. Please still check them before saving.`}</p>
+        {scan.bill.hand && !lines && <p data-hand className="text-gray-700">{[...fields.filter(f => ['f_purchases_0', 'f_purchases_1', 'f_purchases_2', 'f_purchases_3'].includes(f.id) && !isBlank(form.custom[f.id])).map(f => f.name)].length ? 'The printed part was filled in. ' : ''}Look at the photo, check what is filled in, and type the rest: bill number, date, products and total. If the rate is for 100 kg, divide it by 100: 7500 becomes 75 per kg. The CRM then checks your total.</p>}
+        {scan.bill.photo && !scan.bill.hand && <p className="text-gray-700">• This was read from a photo. Compare the names, bill number and GSTIN with the bill.</p>}
         {scan.bill.problems.map((x, i) => <p key={i} className="text-gray-700">• {x}</p>)}
         {scan.kept && <button type="button" onClick={() => useBill(scan.bill, true)} className="border border-gray-200 bg-white text-gray-700 px-3 py-2 rounded-lg text-xs font-medium mt-1">Replace my values with the bill's values</button>}
       </div>}
     </div>}
+    {scans && photo && <BillPhoto files={form.files} onHide={() => setPhoto(false)} />}
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {scans && <FieldInput field={{ ...FILES_FIELD, name: 'Bill (PDF or photo)' }} value={form.files} onChange={v => set('files', v)} onPicked={readBill} />}
       {Box('Title', <input value={form.title} onChange={e => set('title', e.target.value)} placeholder={`Leave empty for "${entity.single} #..."`} className={FIELD} />)}

@@ -54,7 +54,7 @@ const BILL_WORDS = Object.fromEntries('zero one two three four five six seven ei
 function billWords(text) {
   const off = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let j = 0; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++; return Math.max(a.length, b.length) - i - j <= 1; };
   const read = part => { let sum = 0, now = 0, seen = 0; for (const w of part.split(/[^a-z]+/).filter(Boolean)) {
-    if (/^(and|only|rs|inr|rupees?|paise|paisa|indian|in|words|amount|chargeable|total|e|oe|o)$/.test(w)) continue; const long = w.length > 4 && !(w in BILL_WORDS) ? Object.keys(BILL_WORDS).filter(k => off(k, w)) : [];
+    if (/^(and|only|rs|inr|rupees?|paise|paisa|indian|in|words|amount|chargeable|total|e|oe|o)$/.test(w)) continue; const long = w.length > 4 && !(w in BILL_WORDS) && !/^weights?$/.test(w) ? Object.keys(BILL_WORDS).filter(k => off(k, w)) : [];
     const v = w in BILL_WORDS ? BILL_WORDS[w] : long.length === 1 ? BILL_WORDS[long[0]] : null; if (v === null) return null; seen++; if (v === 100) now = (now || 1) * 100; else if (v > 100) { sum += (now || 1) * v; now = 0; } else now += v; } return seen ? sum + now : null; };
   const t = String(text).toLowerCase().replace(/^.*?in words\)?/, ''), cut = t.match(/^(.*?)(?:\band\s+)?((?:\S+\s+){1,2}|)pais[ea]/); const main = read(cut ? cut[1] : t), cents = cut && cut[2].trim() ? read(cut[2]) : 0;
   return main && cents !== null && cents < 100 ? main + cents / 100 : 0;
@@ -178,6 +178,9 @@ function solveRow(row, cols) {
     if (cut && !fits(q.v, r.v, a.v) && fits(q.v, r.v, cut)) { const score = 3 + (q.col === 'qty' ? 4 : 0) + (r.col === 'rate' ? 4 : 0) + (q.unit && !r.unit ? 3 : 0); if (!best || score > best.score) best = { q: q.v, a: cut, r: r.v, score, sure: true }; }
     [0, disc ? disc.v : 0].forEach(d => { if (!fits(q.v, r.v, a.v, d)) return; const score = (q.col === 'qty' ? 4 : 0) + (r.col === 'rate' ? 4 : 0) + (q.unit && !r.unit ? 3 : 0) + (a.col === 'taxable' ? 5 : a.col === 'amount' ? 3 : 0) + (q.i < r.i ? 1 : 0) + (d ? 1 : 0); if (!best || score > best.score) best = { q: q.v, a: a.v, r: d ? a.v / q.v : r.v, score, sure: (q.col === 'qty' && r.col === 'rate') || (q.unit && !r.unit) || ((q.col === 'qty' || r.col === 'rate') && Number.isInteger(q.v) && !Number.isInteger(r.v)) }; });
   })));
+  // market bills: weight in kg, rate for 100 kg. 78.900 x 7500 = 5,917.50, so the rate is 75 per kg
+  if (!best) use.forEach(q => use.forEach(r => use.forEach(a => { if (!best && q !== r && r !== a && q !== a && q.i < a.i && r.i < a.i && r.v >= 500 && r.v % 5 === 0 && (q.text.includes('.') || (r.v >= 1000 && r.v % 50 === 0)) && Math.abs(q.v * r.v / 100 - a.v) < 0.011) best = { q: q.v, a: a.v, r: r.v / 100, sure: false, kg: true }; })));
+  if (best && best.kg && !row.unit) row.unit = 'Kgs';
   if (!best) {
     const q = byCol('qty'), r = byCol('rate'), a = byCol('taxable') || byCol('amount') || use[use.length - 1]; const shift = q && r && a && q !== a && r !== a && !q.text.includes('.') && [10, 100].find(k => fits(q.v / k, r.v, a.v));
     const exact = q && r && a && q !== a && r !== a && r.v ? Math.round(a.v / r.v * 100) / 100 : 0;
@@ -247,8 +250,9 @@ function parseBill(pages, ourGstin = '') {
   const again = topParts.map(p => ({ text: p.text, n: bare(p.text).length > 6 ? bareLines.filter(b => b.includes(bare(p.text))).length : 0 })).sort((a, b) => b.n - a.n)[0];
   // the same name, one of them misread or cut off? Then the signature is the better one
   const alike = (a, b) => { a = bare(a); b = bare(b); const n = Math.min(a.length, b.length); if (n < 6) return false; for (let len = n; len >= Math.max(6, n * 0.55); len--) for (let i = 0; i + len <= a.length; i++) if (b.includes(a.slice(i, i + len))) return true; return false; };
-  const sign = signed || caps || ''; const twin = sign && topParts.find(p => alike(p.text, sign));
-  out.supplier = twin && !sold ? (bare(topName).includes(bare(sign)) ? topName : bare(twin.text).includes(bare(sign)) ? twin.text : sign) : sold ? clean(sold[1]) : signed && topName && signed.toLowerCase().replace(/\W/g, '').slice(0, 5) !== topName.toLowerCase().replace(/\W/g, '').slice(0, 5) && tall > lines[Math.floor(lines.length / 2)].h * 1.35 ? topName : signed || (again && again.n > 1 ? again.text : topName);
+  const clear = t => { let s = 0, n = 0; lines.concat(split.notes).filter(l => l.pageAt > 0.4 || l.box).forEach(l => { if (bare(l.text).endsWith(bare(t))) l.words.slice(-t.split(' ').length).forEach(w => { s += w.sure ?? 100; n++; }); }); return n ? s / n : 0; };
+  const sign = signed || caps || '', blur = first && (first.sure < 78 || /[=<>~{}\[\]“”"*_\\]/.test(first.text)) && sign && clear(sign) > (first.sure < 78 ? Math.max(80, first.sure + 10) : 80); const twin = sign && topParts.find(p => alike(p.text, sign));
+  out.supplier = blur && !sold ? sign : twin && !sold ? (bare(topName).includes(bare(sign)) ? topName : bare(twin.text).includes(bare(sign)) ? twin.text : sign) : sold ? clean(sold[1]) : signed && topName && signed.toLowerCase().replace(/\W/g, '').slice(0, 5) !== topName.toLowerCase().replace(/\W/g, '').slice(0, 5) && tall > lines[Math.floor(lines.length / 2)].h * 1.35 ? topName : signed || (again && again.n > 1 ? again.text : topName);
   const upper = lines.filter(l => l.pageAt < 0.6);
   const asNo = ws => { const t = ws[0].text.replace(/^[#:.\-]+|[,;.]+$/g, ''); return /\d/.test(t) && /^[A-Za-z0-9][A-Za-z0-9/\-_.()]{0,24}$/.test(t) && !billDate(ws.map(w => w.text).join(' ')) && !billGstin(t) ? t : ''; };
   out.billNo = billLabel(upper, /^(tax )?(invoice|inv|bill|memo)\.? ?(no|number|num|#)\.?$/, asNo, /way|ack|lading/i) || billLabel(upper, /^(invoice|bill) ?#?$/, asNo, /way|tax/i) || (upper.map(l => l.text.match(/(?:^|\s)#\s?([A-Za-z0-9][A-Za-z0-9/\-]*\d[A-Za-z0-9/\-]*)/)).filter(Boolean).map(m => m[1])[0] || '');
@@ -352,7 +356,14 @@ function parseBill(pages, ourGstin = '') {
   const byRate = {}; let whole = 0; out.items.forEach(i => { const v = r2(i.qty * i.rate); whole += v; byRate[i.tax] = (byRate[i.tax] || 0) + v; }); if (out.gstType !== 'none') Object.entries(byRate).forEach(([r, v]) => { whole += v * r / 100; });
   out.fits = total > 0 && out.items.length > 0 && near(whole, total); out.clear = all.every(i => i.sure); // used to choose between two readings of a photo
   if (!out.fits && inWords && total && !near(inWords, total)) problems.push(`The total in words on the bill reads as ₹${inWords.toLocaleString('en-IN')}, but the total was read as ₹${total.toLocaleString('en-IN')}. Check it.`);
+  const supply = lines.some(l => /\bbill of supply\b|composition (taxable|scheme|dealer)/i.test(l.text)); if (supply && !taxSum) out.gstType = 'none';
+  // Printed labels are there but there is nothing beside them: the values are written by hand
+  const labels = [/description|particulars|goods/i, /\b(qty|quantity|bags|weight|nos)\b/i, /\brate\b/i, /\bamount\b/i, /\btotal\b/i].filter(x => lines.concat(split.notes).some(l => x.test(l.text))).length;
+  // Handwriting is sometimes read as a stray number. Such numbers do not add up, no row proves itself, and the reader is not sure of them.
+  const inked = lines.flatMap(l => (l.box || items.some(i => i.y === l.y) || /\btotal\b/i.test(l.text) ? l.words : [])).filter(w => w.sure !== undefined && billNumber(w.text) !== null).map(w => w.sure), proven = items.some(i => i.qty !== 1 && i.sure && near(i.qty * i.rate, i.amount, 0.02 + i.amount * 0.001));
+  const scribble = pages.some(g => g.sure !== undefined) && !out.fits && !taxSum && !proven && (!inked.length || inked.reduce((a, b) => a + b, 0) / inked.length < 80 || items.every(i => i.amount < 100 && Number.isInteger(i.amount))); if (scribble && labels >= 3 && !inWords) out.items = [];
+  if (!out.items.length && labels >= 3 && !inWords) { out.hand = true; const noAt = upper.find(l => l.words.some(w => w.text === out.billNo)); if (out.billNo.length < 3 || (noAt && (noAt.words.find(w => w.text === out.billNo).sure ?? 100) < 80)) out.billNo = ''; out.total = 0; out.noGst = supply; out.fits = false; problems.length = 0; return out; }
   if (!out.items.length) problems.push('The product rows could not be read. Please add them.');
-  if (!out.supplier) problems.push('Supplier name not found.'); if (!out.gstin) problems.push('Supplier GSTIN not found.'); if (!out.billNo) problems.push('Bill number not found.'); if (!out.date) problems.push('Bill date not found.'); if (!total) problems.push('Bill total not found.');
+  if (!out.supplier) problems.push('Supplier name not found.'); if (!out.gstin && !supply) problems.push('Supplier GSTIN not found.'); if (!out.billNo) problems.push('Bill number not found.'); if (!out.date) problems.push('Bill date not found.'); if (!total) problems.push('Bill total not found.');
   return out;
 }

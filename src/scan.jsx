@@ -131,12 +131,12 @@ async function scanBill(files, ourGstin, say) {
   // A photo that does not add up, or with something missing, is read again at another size. The reading that adds up is kept.
   const good = b => (b.fits ? 8 : 0) + (b.fits && b.clear ? 4 : 0) + (b.total ? 1 : 0) + Math.min(b.items.length, 3) / 3, full = b => b.supplier && b.gstin && b.billNo && b.date;
   if (again.length && again.length === pages.length && again.length < 3) for (const size of [0.72, 1.3]) {
-    if (good(bill) >= 13 && full(bill)) break; const next = []; for (const read of again) next.push(await read(size)); const other = parseBill(next, ourGstin), [a, b] = good(other) > good(bill) ? [other, bill] : [bill, other];
+    if ((good(bill) >= 13 && full(bill)) || (bill.hand && size === 1.3)) break; const next = []; for (const read of again) next.push(await read(size)); const other = parseBill(next, ourGstin), [a, b] = good(other) > good(bill) ? [other, bill] : [bill, other];
     for (const [k, text] of [['supplier', 'Supplier name not found.'], ['gstin', 'Supplier GSTIN not found.'], ['billNo', 'Bill number not found.'], ['date', 'Bill date not found.']]) if (!a[k] && b[k]) { a[k] = b[k]; a.problems.splice(0, a.problems.length, ...a.problems.filter(p => p !== text)); }
     bill = a;
   }
  bill.photo = pages.some(p => p.sure !== undefined); const low = pages.filter(p => p.sure !== undefined && p.sure < 65).length;
-  if (low) bill.problems.unshift('The photo is not very clear, so check every value.'); if (more) bill.problems.push(`Only the first ${MAX_BILL_PAGES} pages were read.`);
+  if (low && !bill.hand) bill.problems.unshift('The photo is not very clear, so check every value.'); if (more) bill.problems.push(`Only the first ${MAX_BILL_PAGES} pages were read.`);
   return bill;
 }
 const canScan = f => /\.(pdf|jpe?g|png|webp)$/i.test(f.name || '') || /^(application\/pdf|image\/)/.test(f.type || '');
