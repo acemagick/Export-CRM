@@ -20,11 +20,12 @@ function handBill(raw, ourGstin = '') {
     out.items.push({ desc: i.desc, hsn: [4, 6, 8].includes(i.hsn.length) ? i.hsn : '', qty: Math.round(q * 1000) / 1000, unit: (hit ? hit.weight : i.weight) && (kg || !i.unit) ? 'Kgs' : i.unit ? i.unit[0].toUpperCase() + i.unit.slice(1).toLowerCase() : 'Nos', rate: Math.round(rate * 10000) / 10000, tax: 0, amount });
   });
   plus.forEach(c => out.items.push({ desc: c.name + (/charge|cess|fee|packing|freight|commission|tax/i.test(c.name) ? '' : ' Charges'), hsn: '', qty: 1, unit: 'Nos', rate: c.amount, tax: 0, amount: c.amount, charge: true }));
+  const off = Math.abs(sum(less)), own0 = out.items.filter(i => !i.charge); if (off && own0.length && sum(own0) > off) out.items = [...shareDiscount(own0, off).map(({ gross, ...i }) => i), ...out.items.filter(i => i.charge)];
   if (gst && out.items.length) { // which rate gives the GST on the bill: on the goods alone, or on the charges too
     const own = sum(out.items.filter(i => !i.charge)), all = sum(out.items), pick = base => BILL_GST_RATES.find(x => x && near(base * x / 100, gst, 1)), a = pick(all), b = pick(own); if (a) out.items.forEach(i => { i.tax = a; }); else if (b) out.items.forEach(i => { i.tax = i.charge ? 0 : b; }); else problems.push('Check the GST %: it could not be matched with the GST amount on the bill.');
   }
-  if (less.length) problems.push(`The bill has a deduction: ${less.map(c => `${c.name} ${fmtMoney(Math.abs(c.amount))}`).join(', ')}. Enter it as a discount.`);
   out.items = out.items.map(({ amount, charge, ...i }) => i); const whole = calcDoc({ items: out.items, gstType: out.gstType }).total, gap = round2(out.total - whole); if (out.total && Math.abs(gap) <= 1) out.roundOff = gap; out.fits = out.total > 0 && out.items.length > 0 && Math.abs(gap) <= 1;
+  if (less.length && !out.fits) problems.push(`The bill has a deduction: ${less.map(c => `${c.name} ${fmtMoney(Math.abs(c.amount))}`).join(', ')}. Enter it as a discount.`);
   if (!out.items.length) problems.push('The product rows could not be read. Please add them.'); if (!out.supplier) problems.push('Supplier name not found.'); if (!out.billNo) problems.push('Bill number not found.'); if (!out.date) problems.push('Bill date not found.'); if (!out.total) problems.push('Bill total not found.');
   return out;
 }
